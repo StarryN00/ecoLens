@@ -16,8 +16,8 @@ from PIL import ImageDraw
 # 与 T4「虫巢标注框红色加粗」一致:统一红框、线宽 5。
 BOX_COLOR = "red"
 BOX_WIDTH = 5
-# 与 T3 图片压缩一致:JPEG quality 82。
-JPEG_QUALITY = 82
+# 与高质量预览一致：减少枝叶与虫巢边缘的 JPEG 伪影。
+JPEG_QUALITY = 90
 
 
 def render_annotated_image(storage_path, detections, max_width=1920) -> bytes:
@@ -62,5 +62,11 @@ def render_annotated_image(storage_path, detections, max_width=1920) -> bytes:
         )
 
     buf = io.BytesIO()
-    image.save(buf, format="JPEG", quality=JPEG_QUALITY, optimize=True)
+    image.save(
+        buf,
+        format="JPEG",
+        quality=JPEG_QUALITY,
+        subsampling=0,
+        optimize=True,
+    )
     return buf.getvalue()

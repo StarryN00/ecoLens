@@ -8,6 +8,7 @@ import {
   FileImageOutlined,
   PlusOutlined,
   RadarChartOutlined,
+  UploadOutlined,
 } from '@ant-design/icons';
 import { useTaskDetail } from '../hooks/useTaskDetail';
 import TaskOverview from '../components/task/TaskOverview';
@@ -22,6 +23,7 @@ const TaskDetail: React.FC = () => {
   const navigate = useNavigate();
   const { task, results, nests, images, loading, error, refetch } = useTaskDetail(id!);
   const [exportingReport, setExportingReport] = useState(false);
+  const [activeTab, setActiveTab] = useState('overview');
 
   useEffect(() => {
     if (error) message.error(error.message);
@@ -34,6 +36,15 @@ const TaskDetail: React.FC = () => {
   const processedPercent = task.total_images
     ? Math.round((task.processed_images / task.total_images) * 100)
     : 0;
+  const usesImageRiskSummary =
+    (results?.location_stats.unlocated_candidates ?? 0) > 0;
+  const summaryNestCount = usesImageRiskSummary
+    ? results?.image_stats.with_nests ?? 0
+    : results?.nest_stats.total_unique ?? nests.length;
+  const summarySevereCount = usesImageRiskSummary
+    ? results?.image_risk_stats.severe ?? 0
+    : results?.nest_stats.severe ?? 0;
+  const canStartUpload = task.status === 'uploading' && (task.total_images || 0) === 0;
 
   const handleExportReport = async () => {
     setExportingReport(true);
@@ -73,6 +84,15 @@ const TaskDetail: React.FC = () => {
           <Button icon={<DownloadOutlined />} loading={exportingReport} onClick={handleExportReport}>
             导出Word报告
           </Button>
+          {canStartUpload && (
+            <Button
+              type="primary"
+              icon={<UploadOutlined />}
+              onClick={() => setActiveTab('upload')}
+            >
+              上传图片
+            </Button>
+          )}
           <Button type="primary" icon={<PlusOutlined />} onClick={() => navigate('/tasks/create')}>
             新建任务
           </Button>
@@ -93,15 +113,20 @@ const TaskDetail: React.FC = () => {
           <Progress percent={processedPercent} showInfo={false} strokeColor="#1f7a4d" />
         </div>
         <div className="metric-card">
-          <div className="metric-label">去重后虫巢</div>
-          <div className="metric-value">{results?.nest_stats.total_unique ?? nests.length}</div>
+          <div className="metric-label">
+            {usesImageRiskSummary ? '疑似虫巢图片' : '去重后虫巢'}
+          </div>
+          <div className="metric-value">{summaryNestCount}</div>
           <div className="metric-hint">
-            <RadarChartOutlined /> 已聚合检测结果
+            <RadarChartOutlined />
+            {usesImageRiskSummary ? '存在未定位候选，按图片统计' : '已按地理位置聚合'}
           </div>
         </div>
         <div className="metric-card risk">
-          <div className="metric-label">重度风险</div>
-          <div className="metric-value">{results?.nest_stats.severe ?? 0}</div>
+          <div className="metric-label">
+            {usesImageRiskSummary ? '重度风险图片' : '重度风险'}
+          </div>
+          <div className="metric-value">{summarySevereCount}</div>
           <div className="metric-hint">
             <Tag color="red">需优先复核</Tag>
           </div>
@@ -117,7 +142,7 @@ const TaskDetail: React.FC = () => {
             {task.status}
           </Tag>
         </div>
-        <Tabs defaultActiveKey="overview" items={tabItems} />
+        <Tabs activeKey={activeTab} onChange={setActiveTab} items={tabItems} />
       </Card>
     </div>
   );

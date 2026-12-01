@@ -12,6 +12,7 @@ from app.models import (
     Image,
     ImageDetection,
     InspectionTask,
+    RawNestDetection,
     UniqueNest,
     User,
 )
@@ -131,6 +132,25 @@ async def get_task_results(
     camphor_count = sum(1 for d in detections if d.has_camphor_tree)
     nest_count = sum(1 for d in detections if d.has_nest)
     total_candidate_detections = sum(d.nest_count for d in detections)
+    image_risk_stats = {
+        severity: sum(
+            1
+            for detection in detections
+            if detection.has_nest and detection.max_severity == severity
+        )
+        for severity in ("severe", "medium", "light")
+    }
+
+    # 无 GPS 影像无法可靠地跨图聚合。显式返回该状态，让看板回退到图片级
+    # 风险统计，而非把“没有地理去重结果”误展示为“没有疑似虫巢”。
+    unlocated_candidates_result = await db.execute(
+        select(func.count(RawNestDetection.id)).where(
+            RawNestDetection.task_id == str(task.id),
+            (RawNestDetection.geo_latitude.is_(None))
+            | (RawNestDetection.geo_longitude.is_(None)),
+        )
+    )
+    unlocated_candidates = unlocated_candidates_result.scalar() or 0
 
     # 查询去重后的虫巢统计
     nests_result = await db.execute(
@@ -157,6 +177,10 @@ async def get_task_results(
             "severe": nest_stats.severe or 0,
             "medium": nest_stats.medium or 0,
             "light": nest_stats.light or 0,
+        },
+        "image_risk_stats": image_risk_stats,
+        "location_stats": {
+            "unlocated_candidates": unlocated_candidates,
         },
     }
 

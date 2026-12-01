@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useState } from 'react';
 import {
   BrowserRouter as Router,
   Routes,
@@ -31,15 +31,16 @@ import {
 } from '@ant-design/icons';
 import type { MenuProps } from 'antd';
 import Login from './pages/Login';
-import Register from './pages/Register';
-import TaskList from './pages/TaskList';
-import TaskCreate from './pages/TaskCreate';
-import TaskDetail from './pages/TaskDetail';
-import UserAdmin from './pages/admin/UserAdmin';
-import RegionAdmin from './pages/admin/RegionAdmin';
 import ChangePasswordModal from './components/ChangePasswordModal';
 import { authApi } from './services/api';
 import './App.css';
+
+const Register = lazy(() => import('./pages/Register'));
+const TaskList = lazy(() => import('./pages/TaskList'));
+const TaskCreate = lazy(() => import('./pages/TaskCreate'));
+const TaskDetail = lazy(() => import('./pages/TaskDetail'));
+const UserAdmin = lazy(() => import('./pages/admin/UserAdmin'));
+const RegionAdmin = lazy(() => import('./pages/admin/RegionAdmin'));
 
 const { Header, Content } = Layout;
 const { Text } = Typography;
@@ -275,61 +276,70 @@ function App() {
       }}
     >
       <Router>
-        <Routes>
-          <Route path="/login" element={<Login />} />
-          <Route path="/register" element={<Register />} />
-          <Route
-            path="/tasks"
-            element={
-              <PrivateRoute>
-                <MainLayout>
-                  <TaskList />
-                </MainLayout>
-              </PrivateRoute>
-            }
-          />
-          <Route
-            path="/tasks/create"
-            element={
-              <PrivateRoute>
-                <MainLayout>
-                  <TaskCreate />
-                </MainLayout>
-              </PrivateRoute>
-            }
-          />
-          <Route
-            path="/tasks/:id"
-            element={
-              <PrivateRoute>
-                <MainLayout>
-                  <TaskDetail />
-                </MainLayout>
-              </PrivateRoute>
-            }
-          />
-          <Route
-            path="/admin/users"
-            element={
-              <AdminRoute>
-                <MainLayout>
-                  <UserAdmin />
-                </MainLayout>
-              </AdminRoute>
-            }
-          />
-          <Route
-            path="/admin/regions"
-            element={
-              <AdminRoute>
-                <MainLayout>
-                  <RegionAdmin />
-                </MainLayout>
-              </AdminRoute>
-            }
-          />
-          <Route path="/" element={<Navigate to="/tasks" />} />
-        </Routes>
+        <Suspense
+          fallback={
+            <div className="route-loading">
+              <Spin size="large" />
+              <span>正在加载页面</span>
+            </div>
+          }
+        >
+          <Routes>
+            <Route path="/login" element={<Login />} />
+            <Route path="/register" element={<Register />} />
+            <Route
+              path="/tasks"
+              element={
+                <PrivateRoute>
+                  <MainLayout>
+                    <TaskList />
+                  </MainLayout>
+                </PrivateRoute>
+              }
+            />
+            <Route
+              path="/tasks/create"
+              element={
+                <PrivateRoute>
+                  <MainLayout>
+                    <TaskCreate />
+                  </MainLayout>
+                </PrivateRoute>
+              }
+            />
+            <Route
+              path="/tasks/:id"
+              element={
+                <PrivateRoute>
+                  <MainLayout>
+                    <TaskDetail />
+                  </MainLayout>
+                </PrivateRoute>
+              }
+            />
+            <Route
+              path="/admin/users"
+              element={
+                <AdminRoute>
+                  <MainLayout>
+                    <UserAdmin />
+                  </MainLayout>
+                </AdminRoute>
+              }
+            />
+            <Route
+              path="/admin/regions"
+              element={
+                <AdminRoute>
+                  <MainLayout>
+                    <RegionAdmin />
+                  </MainLayout>
+                </AdminRoute>
+              }
+            />
+            <Route path="/" element={<Navigate to="/tasks" />} />
+          </Routes>
+        </Suspense>
       </Router>
     </ConfigProvider>
   );

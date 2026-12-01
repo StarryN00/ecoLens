@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Alert, Button, Card, Space, Tag, Upload, message } from 'antd';
+import { Alert, Button, Card, Progress, Space, Tag, Upload, message } from 'antd';
 import { UploadOutlined } from '@ant-design/icons';
 import { taskApi } from '../../services/api';
 import type { Task } from '../../types/task';
@@ -9,12 +9,13 @@ interface Props {
   onUploaded: () => Promise<void>;
 }
 
-const ACTIVE_STATUSES = new Set(['uploading', 'processing']);
-
 const UploadMoreTab: React.FC<Props> = ({ task, onUploaded }) => {
   const [fileList, setFileList] = useState<any[]>([]);
   const [uploading, setUploading] = useState(false);
-  const isTaskBusy = ACTIVE_STATUSES.has(task.status);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(0);
+  const isTaskBusy =
+    task.status === 'processing' ||
+    (task.status === 'uploading' && (task.total_images || 0) > 0);
 
   const handleUpload = async () => {
     if (fileList.length === 0) {
@@ -23,13 +24,10 @@ const UploadMoreTab: React.FC<Props> = ({ task, onUploaded }) => {
     }
 
     setUploading(true);
+    setUploadProgress(0);
     try {
-      const formData = new FormData();
-      fileList.forEach((file) => {
-        formData.append('files', file.originFileObj || file);
-      });
-
-      const result = await taskApi.uploadImages(task.id, formData);
+      const files = fileList.map((file) => file.originFileObj || file) as File[];
+      const result = await taskApi.uploadImagesDirectlyToCos(task.id, files, setUploadProgress);
       const uploaded = (result as any)?.uploaded ?? fileList.length;
       message.success(`已追加上传 ${uploaded} 张图片，系统开始处理新增图片`);
       setFileList([]);
@@ -87,6 +85,17 @@ const UploadMoreTab: React.FC<Props> = ({ task, onUploaded }) => {
             选择图片
           </Button>
         </Upload>
+
+        {uploading && (
+          <Alert
+            type="info"
+            showIcon
+            message="正在上传图片，请勿刷新或关闭页面"
+            description="图片上传完成后，系统会自动开始识别。请等待上传与确认完成。"
+          />
+        )}
+
+        {uploading && <Progress percent={uploadProgress ?? 0} status="active" />}
 
         <Button
           type="primary"
