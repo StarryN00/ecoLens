@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { Button, Modal, message } from 'antd';
-import { DownloadOutlined, FilePdfOutlined, FileExcelOutlined, FileWordOutlined } from '@ant-design/icons';
+import Icon from './Icon';
 import { downloadTaskReportDocx } from '../services/api';
+import { SEVERITY_TEXT } from './task/taskUtils';
 
 interface Nest {
   id: string;
@@ -30,9 +31,15 @@ interface ReportData {
 
 interface ReportGeneratorProps {
   data: ReportData;
+  primary?: boolean;
+  // 虫巢数据没有取全时不能导出，否则报告会少内容
+  disabled?: boolean;
 }
 
-const ReportGenerator: React.FC<ReportGeneratorProps> = ({ data }) => {
+// 没有分级时写“未分级”，不能当成轻度
+const severityText = (severity?: string | null) => SEVERITY_TEXT[severity ?? ''] ?? '未分级';
+
+const ReportGenerator: React.FC<ReportGeneratorProps> = ({ data, primary = true, disabled = false }) => {
   const [modalVisible, setModalVisible] = useState(false);
   const [wordLoading, setWordLoading] = useState(false);
   const [pdfLoading, setPdfLoading] = useState(false);
@@ -80,7 +87,7 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({ data }) => {
         nest.nest_code,
         nest.latitude.toFixed(6),
         nest.longitude.toFixed(6),
-        nest.severity === 'severe' ? '重度' : nest.severity === 'medium' ? '中度' : '轻度',
+        severityText(nest.severity),
         `${(nest.confidence * 100).toFixed(1)}%`,
         nest.detection_count
       ]);
@@ -129,7 +136,7 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({ data }) => {
       '编号': nest.nest_code,
       '纬度': nest.latitude,
       '经度': nest.longitude,
-      '严重程度': nest.severity === 'severe' ? '重度' : nest.severity === 'medium' ? '中度' : '轻度',
+      '严重程度': severityText(nest.severity),
       '置信度': `${(nest.confidence * 100).toFixed(1)}%`,
       '候选支持数': nest.detection_count,
     }));
@@ -146,7 +153,7 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({ data }) => {
       编号: nest.nest_code,
       纬度: nest.latitude,
       经度: nest.longitude,
-      严重程度: nest.severity,
+      严重程度: severityText(nest.severity),
       置信度: nest.confidence,
       候选支持数: nest.detection_count,
     }));
@@ -179,8 +186,9 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({ data }) => {
   return (
     <>
       <Button 
-        type="primary" 
-        icon={<DownloadOutlined />}
+        type={primary ? 'primary' : 'default'}
+        disabled={disabled}
+        icon={<Icon name="download" />}
         onClick={() => setModalVisible(true)}
       >
         导出报告
@@ -193,9 +201,10 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({ data }) => {
         footer={null}
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {disabled && <span role="status">数据还没有取完整，暂时不能导出。请重新加载后再试。</span>}
           <Button 
-            icon={<FilePdfOutlined />} 
             size="large"
+            disabled={disabled}
             onClick={exportPDF}
             loading={pdfLoading}
             block
@@ -203,16 +212,16 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({ data }) => {
             导出PDF报告
           </Button>
           <Button 
-            icon={<FileExcelOutlined />} 
             size="large"
+            disabled={disabled}
             onClick={exportExcel}
             block
           >
             导出Excel报告
           </Button>
           <Button
-            icon={<FileWordOutlined />}
             size="large"
+            disabled={disabled}
             onClick={exportWord}
             loading={wordLoading}
             block
@@ -221,6 +230,7 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({ data }) => {
           </Button>
           <Button 
             size="large"
+            disabled={disabled}
             onClick={exportCSV}
             block
           >

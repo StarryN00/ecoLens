@@ -38,7 +38,18 @@ async def get_task_nests(
     if severity:
         query = query.where(UniqueNest.severity == severity)
 
-    query = query.offset(skip).limit(limit)
+    # total 是符合条件的总数，不是当前页条数，前端用它确认已经取完整
+    total_result = await db.execute(
+        select(func.count()).select_from(query.subquery())
+    )
+    total = total_result.scalar_one()
+
+    # 翻页必须有固定排序；nest_code 可能重复，所以再按 id 排
+    query = (
+        query.order_by(UniqueNest.nest_code, UniqueNest.id)
+        .offset(skip)
+        .limit(limit)
+    )
     result = await db.execute(query)
     nests = result.scalars().all()
 
@@ -57,7 +68,7 @@ async def get_task_nests(
             }
             for nest in nests
         ],
-        "total": len(nests),
+        "total": total,
     }
 
 

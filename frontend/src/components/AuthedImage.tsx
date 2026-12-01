@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Image as AntImage, Skeleton, type ImageProps } from 'antd';
-import { ReloadOutlined, FileImageOutlined } from '@ant-design/icons';
+import Icon from './Icon';
 import { fetchAuthedImageUrl } from '../services/api';
 
 /**
@@ -135,7 +135,7 @@ const AuthedImage: React.FC<AuthedImageProps> = ({
     background: '#fafafa',
     border: '1px solid #f0f0f0',
     borderRadius: 4,
-    color: '#999',
+    color: 'var(--muted)',
     fontSize: 12,
     overflow: 'hidden',
     ...(style || {}),
@@ -158,19 +158,20 @@ const AuthedImage: React.FC<AuthedImageProps> = ({
       return <AntImage src={fallback as string} preview={false} style={style} {...rest} />;
     }
     return (
-      <div
-        style={{ ...containerStyle, cursor: 'pointer', flexDirection: 'column' }}
+      <button
+        type="button"
+        style={{ ...containerStyle, fontFamily: 'inherit', cursor: 'pointer', flexDirection: 'column' }}
         title="点击重试"
         onClick={(e) => {
           e.stopPropagation();
           setRetryToken((t) => t + 1);
         }}
       >
-        <FileImageOutlined style={{ fontSize: 16 }} />
+        <Icon name="image" size={16} />
         <span style={{ marginTop: 2 }}>
-          加载失败 <ReloadOutlined />
+          加载失败，点击重试
         </span>
-      </div>
+      </button>
     );
   }
 
@@ -217,6 +218,7 @@ const AuthedImage: React.FC<AuthedImageProps> = ({
         onClick={handleViewOriginal}
         disabled={openingOriginal}
         title="在新标签查看未压缩原图"
+        className="image-original"
         style={{
           position: 'absolute',
           right: 2,
@@ -231,8 +233,7 @@ const AuthedImage: React.FC<AuthedImageProps> = ({
           cursor: openingOriginal ? 'wait' : 'pointer',
         }}
       >
-        <FileImageOutlined style={{ marginRight: 2 }} />
-        {openingOriginal ? '打开中' : '原图'}
+                {openingOriginal ? '打开中' : '原图'}
       </button>
     </span>
   );
