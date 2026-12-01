@@ -1,6 +1,6 @@
-import os
 import asyncio
 import logging
+import os
 from pathlib import Path
 from typing import List
 from uuid import UUID, uuid4
@@ -15,14 +15,14 @@ from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.security import get_current_user
 from app.models import Image, ImageDetection, InspectionTask
+from app.services.object_storage import ObjectStorage
 from app.services.upload_service import (
     MAX_BATCH_SIZE,
     MAX_FILES_PER_BATCH,
     UploadService,
+    create_thumbnail,
     validate_upload_metadata,
 )
-from app.services.upload_service import create_thumbnail
-from app.services.object_storage import ObjectStorage
 
 router = APIRouter(
     prefix="/api/v1",
@@ -312,6 +312,7 @@ async def get_image_file(
     当成图片直接渲染。
     """
     import io
+
     from fastapi.responses import FileResponse, StreamingResponse
     from PIL import Image as PILImage
 
@@ -419,6 +420,7 @@ async def get_image_annotated(
     - `max_width<0`：拒绝（400）
     """
     import io
+
     from fastapi.responses import FileResponse, StreamingResponse
 
     from app.models import RawNestDetection

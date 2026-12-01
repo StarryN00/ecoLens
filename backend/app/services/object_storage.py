@@ -5,7 +5,6 @@
 本地文件，避免将长期 COS 密钥暴露给浏览器。
 """
 
-import os
 from pathlib import Path
 
 from app.core.config import get_settings

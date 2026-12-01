@@ -1,5 +1,6 @@
-import pytest
 from pathlib import Path
+
+import pytest
 
 from app.core.config import get_settings
 from app.services.object_storage import ObjectStorage
