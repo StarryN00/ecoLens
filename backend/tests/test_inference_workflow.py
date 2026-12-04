@@ -480,6 +480,79 @@ class TestProcessImageSyncSmoke:
         assert task.processed_images == 1
 
 
+class TestThumbnailUploadToCos:
+    """开启 COS 时，检测流程要把生成的缩略图也上传到 COS。"""
+
+    @pytest.fixture(autouse=True)
+    def _prepare_db(self):
+        Base.metadata.create_all(sync_engine)
+        yield
+
+    @pytest.mark.parametrize("cos_enabled", [True, False])
+    def test_uploads_thumbnail_only_when_cos_enabled(
+        self, tmp_path, monkeypatch, cos_enabled
+    ):
+        from app.tasks import inference_tasks as it
+
+        img_path = tmp_path / "thumb.jpg"
+        PILImage.new("RGB", (8, 8), color="white").save(img_path, "JPEG")
+        task_id = str(uuid.uuid4())
+        image_id = str(uuid.uuid4())
+        with SyncSessionLocal() as db:
+            owner_id = _ensure_owner(db)
+            db.add(
+                InspectionTask(
+                    id=task_id,
+                    task_name="thumb-cos",
+                    total_images=1,
+                    processed_images=0,
+                    status="processing",
+                    owner_id=owner_id,
+                )
+            )
+            db.add(
+                Image(
+                    id=image_id,
+                    task_id=task_id,
+                    filename="thumb.jpg",
+                    storage_path=f"cos://bucket/{image_id}.jpg",
+                    has_gps=False,
+                )
+            )
+            db.commit()
+
+        uploads = []
+
+        class _FakeStorage:
+            enabled = cos_enabled
+
+            def local_image_path(self, _image_id, _filename, _storage_path):
+                return str(img_path)
+
+            def upload_thumbnail(self, local_path, uploaded_image_id):
+                assert os.path.exists(local_path)
+                uploads.append((local_path, uploaded_image_id))
+
+        class _StubDetector:
+            def detect(self, _path):
+                return []
+
+        class _StubClassifier:
+            def classify(self, _path):
+                import numpy as np
+
+                return False, 0.0, np.zeros((1, 1), dtype="uint8")
+
+        monkeypatch.setattr(it, "ObjectStorage", _FakeStorage)
+        monkeypatch.setattr(it, "_nest_detector", _StubDetector())
+        monkeypatch.setattr(it, "_tree_classifier", _StubClassifier())
+
+        assert it.process_image_sync(task_id, image_id)["status"] == "success"
+
+        expected = f"{get_settings().THUMBNAIL_DIR}/{image_id}.jpg"
+        assert uploads == ([(expected, image_id)] if cos_enabled else [])
+
+
 # ---------------------------------------------------------------------------
 # B1: _attach_gps_to_detections 在 EXIF 缺失时必须跳过 GPS 反算
 # ---------------------------------------------------------------------------
