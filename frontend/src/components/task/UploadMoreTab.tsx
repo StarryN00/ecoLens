@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { Alert, Button, Card, Progress, Space, Tag, Upload, message } from 'antd';
-import { UploadOutlined } from '@ant-design/icons';
+import Icon from '../Icon';
 import { taskApi } from '../../services/api';
 import type { Task } from '../../types/task';
+import { getStatusTag } from './taskUtils';
 
 interface Props {
   task: Task;
@@ -73,15 +74,13 @@ const UploadMoreTab: React.FC<Props> = ({ task, onUploaded }) => {
         />
 
         <Space size={8} wrap>
-          <Tag color="green">当前图片 {task.total_images || 0}</Tag>
-          <Tag color={task.status === 'completed' ? 'green' : 'orange'}>
-            {task.status}
-          </Tag>
+          <Tag>当前图片 {task.total_images || 0}</Tag>
+          {getStatusTag(task.status, task.total_images)}
           <Tag>已选择 {fileList.length}</Tag>
         </Space>
 
         <Upload {...uploadProps}>
-          <Button icon={<UploadOutlined />} disabled={isTaskBusy || uploading}>
+          <Button icon={<Icon name="upload" />} disabled={isTaskBusy || uploading}>
             选择图片
           </Button>
         </Upload>

@@ -214,7 +214,8 @@ export const taskApi = {
   },
   // 新增API
   getTaskResults: (id: string) => request.get(`/api/v1/tasks/${id}/results`),
-  getTaskNests: (id: string) => request.get(`/api/v1/tasks/${id}/nests`),
+  getTaskNests: (id: string, params?: Record<string, unknown>) =>
+    request.get(`/api/v1/tasks/${id}/nests`, { params }),
   getTaskImages: (id: string, params?: Record<string, unknown>) =>
     request.get(`/api/v1/tasks/${id}/images`, { params }),
   getTaskStatus: (id: string) => request.get(`/api/v1/tasks/${id}/status`),

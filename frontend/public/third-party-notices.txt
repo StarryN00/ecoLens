@@ -1,0 +1,12 @@
+Third-party notices for ecoLens
+================================
+
+Icons (ui-icons.svg)
+Icons: Solar by 480 Design, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Icons were renamed and packaged; artwork unchanged.
+
+Inter (fonts/inter-latin-wght-normal.woff2)
+Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)
+Licensed under the SIL Open Font License 1.1. Full text: /fonts/OFL-Inter.txt
+
+Noto Sans SC (fonts/NotoSansSC-Regular.ttf)
+Licensed under the SIL Open Font License 1.1. Full text: /fonts/OFL-NotoSansSC.txt
