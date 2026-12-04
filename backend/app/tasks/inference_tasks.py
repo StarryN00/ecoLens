@@ -200,7 +200,8 @@ def process_image_sync(task_id: str, image_id: str) -> Dict[str, Any]:
                 logger.error(f"图片不存在: image_id={image_id}")
                 return {"status": "skipped", "reason": "image_not_found"}
 
-            image_path = ObjectStorage().local_image_path(
+            storage = ObjectStorage()
+            image_path = storage.local_image_path(
                 str(image.id), image.filename, image.storage_path
             )
 
@@ -214,10 +215,11 @@ def process_image_sync(task_id: str, image_id: str) -> Dict[str, Any]:
             image.capture_time = exif_data.get("capture_time")
             image.image_width = exif_data.get("width")
             image.image_height = exif_data.get("height")
-            create_thumbnail(
-                image_path,
-                f"{get_settings().THUMBNAIL_DIR}/{image.id}.jpg",
-            )
+            thumbnail_path = f"{get_settings().THUMBNAIL_DIR}/{image.id}.jpg"
+            create_thumbnail(image_path, thumbnail_path)
+            # 开启 COS 时缩略图也存一份到 COS，本地缓存丢了还能取回。
+            if storage.enabled:
+                storage.upload_thumbnail(thumbnail_path, str(image.id))
 
             nest_detector = _get_nest_detector()
             detections = nest_detector.detect(image_path)
