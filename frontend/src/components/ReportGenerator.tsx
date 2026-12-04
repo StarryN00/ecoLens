@@ -1,8 +1,5 @@
 import React, { useState } from 'react';
 import { Button, Modal, message } from 'antd';
-import { jsPDF } from 'jspdf';
-import 'jspdf-autotable';
-import * as XLSX from 'xlsx';
 import { DownloadOutlined, FilePdfOutlined, FileExcelOutlined, FileWordOutlined } from '@ant-design/icons';
 import { downloadTaskReportDocx } from '../services/api';
 
@@ -38,55 +35,76 @@ interface ReportGeneratorProps {
 const ReportGenerator: React.FC<ReportGeneratorProps> = ({ data }) => {
   const [modalVisible, setModalVisible] = useState(false);
   const [wordLoading, setWordLoading] = useState(false);
+  const [pdfLoading, setPdfLoading] = useState(false);
 
-  const exportPDF = () => {
-    const doc = new jsPDF();
+  const exportPDF = async () => {
+    setPdfLoading(true);
+    try {
+      const { jsPDF } = await import('jspdf');
+      await import('jspdf-autotable');
+      const doc = new jsPDF();
+      const response = await fetch(`${import.meta.env.BASE_URL}fonts/NotoSansSC-Regular.ttf`);
+      if (!response.ok) throw new Error('中文字体加载失败');
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      let binary = '';
+      for (let offset = 0; offset < bytes.length; offset += 8192) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+      }
+      doc.addFileToVFS('NotoSansSC-Regular.ttf', btoa(binary));
+      doc.addFont('NotoSansSC-Regular.ttf', 'NotoSansSC', 'normal');
+      doc.setFont('NotoSansSC', 'normal');
     
-    // 标题
-    doc.setFontSize(20);
-    doc.text('樟巢螟巡检报告', 105, 20, { align: 'center' });
+      // 标题
+      doc.setFontSize(20);
+      doc.text('樟巢螟巡检报告', 105, 20, { align: 'center' });
     
-    // 基本信息
-    doc.setFontSize(12);
-    doc.text(`任务名称: ${data.task_name}`, 20, 40);
-    doc.text(`所属区域: ${data.region_path || '-'}`, 20, 50);
-    doc.text(`巡检区域说明: ${data.area_name || '-'}`, 20, 60);
-    doc.text(`操作员: ${data.operator || '-'}`, 20, 70);
-    doc.text(`地块面积: ${data.plot_area_mu != null ? `${data.plot_area_mu} 亩` : '-'}`, 20, 80);
-    doc.text(`林业局小班号: ${data.forestry_sub_compartment || '-'}`, 20, 90);
-    doc.text(`创建时间: ${new Date(data.created_at).toLocaleString()}`, 20, 100);
-    doc.text(`完成时间: ${data.completed_at ? new Date(data.completed_at).toLocaleString() : '-'}`, 20, 110);
+      // 基本信息
+      doc.setFontSize(12);
+      doc.text(`任务名称: ${data.task_name}`, 20, 40);
+      doc.text(`所属区域: ${data.region_path || '-'}`, 20, 50);
+      doc.text(`巡检区域说明: ${data.area_name || '-'}`, 20, 60);
+      doc.text(`操作员: ${data.operator || '-'}`, 20, 70);
+      doc.text(`地块面积: ${data.plot_area_mu != null ? `${data.plot_area_mu} 亩` : '-'}`, 20, 80);
+      doc.text(`林业局小班号: ${data.forestry_sub_compartment || '-'}`, 20, 90);
+      doc.text(`创建时间: ${new Date(data.created_at).toLocaleString()}`, 20, 100);
+      doc.text(`完成时间: ${data.completed_at ? new Date(data.completed_at).toLocaleString() : '-'}`, 20, 110);
 
-    // 统计信息
-    doc.text('统计信息', 20, 125);
-    doc.text(`图片总数: ${data.total_images}`, 30, 135);
-    doc.text(`已处理: ${data.processed_images}`, 30, 145);
-    doc.text(`疑似虫巢点: ${data.nests.length} 个`, 30, 155);
+      // 统计信息
+      doc.text('统计信息', 20, 125);
+      doc.text(`图片总数: ${data.total_images}`, 30, 135);
+      doc.text(`已处理: ${data.processed_images}`, 30, 145);
+      doc.text(`疑似虫巢点: ${data.nests.length} 个`, 30, 155);
     
-    // 疑似虫巢点列表表格
-    const tableData = data.nests.map(nest => [
-      nest.nest_code,
-      nest.latitude.toFixed(6),
-      nest.longitude.toFixed(6),
-      nest.severity === 'severe' ? '重度' : nest.severity === 'medium' ? '中度' : '轻度',
-      `${(nest.confidence * 100).toFixed(1)}%`,
-      nest.detection_count
-    ]);
+      // 疑似虫巢点列表表格
+      const tableData = data.nests.map(nest => [
+        nest.nest_code,
+        nest.latitude.toFixed(6),
+        nest.longitude.toFixed(6),
+        nest.severity === 'severe' ? '重度' : nest.severity === 'medium' ? '中度' : '轻度',
+        `${(nest.confidence * 100).toFixed(1)}%`,
+        nest.detection_count
+      ]);
     
-    (doc as any).autoTable({
-      startY: 170,
-      head: [['编号', '纬度', '经度', '严重程度', '置信度', '候选支持数']],
-      body: tableData,
-      theme: 'grid',
-      styles: { fontSize: 10 },
-      headStyles: { fillColor: [66, 139, 202] }
-    });
+      (doc as any).autoTable({
+        startY: 170,
+        head: [['编号', '纬度', '经度', '严重程度', '置信度', '候选支持数']],
+        body: tableData,
+        theme: 'grid',
+        styles: { fontSize: 10, font: 'NotoSansSC', fontStyle: 'normal' },
+        headStyles: { fillColor: [66, 139, 202], fontStyle: 'normal' }
+      });
     
-    doc.save(`巡检报告_${data.task_name}_${new Date().toISOString().split('T')[0]}.pdf`);
-    message.success('PDF报告已导出');
+      doc.save(`巡检报告_${data.task_name}_${new Date().toISOString().split('T')[0]}.pdf`);
+      message.success('PDF报告已导出');
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : 'PDF报告导出失败');
+    } finally {
+      setPdfLoading(false);
+    }
   };
 
-  const exportExcel = () => {
+  const exportExcel = async () => {
+    const XLSX = await import('xlsx');
     const wb = XLSX.utils.book_new();
     
     // 基本信息sheet
@@ -122,7 +140,8 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({ data }) => {
     message.success('Excel报告已导出');
   };
 
-  const exportCSV = () => {
+  const exportCSV = async () => {
+    const XLSX = await import('xlsx');
     const csvData = data.nests.map(nest => ({
       编号: nest.nest_code,
       纬度: nest.latitude,
@@ -178,6 +197,7 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({ data }) => {
             icon={<FilePdfOutlined />} 
             size="large"
             onClick={exportPDF}
+            loading={pdfLoading}
             block
           >
             导出PDF报告

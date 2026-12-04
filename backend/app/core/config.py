@@ -24,6 +24,15 @@ class Settings(BaseSettings):
     # 文件存储
     UPLOAD_DIR: str = "./uploads"
     THUMBNAIL_DIR: str = "./thumbnails"
+    IMAGE_CACHE_DIR: str = "./image_cache"
+
+    # 腾讯云 COS（未配置时继续使用本地文件存储）
+    COS_ENABLED: bool = False
+    COS_SECRET_ID: str = ""
+    COS_SECRET_KEY: str = ""
+    COS_REGION: str = "ap-nanjing"
+    COS_BUCKET: str = ""
+    COS_PREFIX: str = "ecolens"
 
     # AI模型 - 虫巢检测
     NEST_DETECTION_MODEL_PATH: str = "./models/nest_det.pt"
@@ -75,6 +84,13 @@ class Settings(BaseSettings):
                 "CORS_ALLOWED_ORIGINS 必须是非空的逗号分隔来源列表，"
                 "例如 'http://localhost:5173,https://example.com'。"
                 "当前解析结果为空，请检查 .env 或环境变量。"
+            )
+        if self.COS_ENABLED and not all(
+            (self.COS_SECRET_ID, self.COS_SECRET_KEY, self.COS_BUCKET)
+        ):
+            raise ValueError(
+                "COS_ENABLED=true 时必须同时配置 COS_SECRET_ID、"
+                "COS_SECRET_KEY 和 COS_BUCKET"
             )
         return self
 

@@ -41,6 +41,14 @@ export interface TaskResults {
     medium: number;
     light: number;
   };
+  image_risk_stats: {
+    severe: number;
+    medium: number;
+    light: number;
+  };
+  location_stats: {
+    unlocated_candidates: number;
+  };
 }
 
 export interface TaskImage {

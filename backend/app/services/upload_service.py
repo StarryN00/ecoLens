@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 from fastapi import HTTPException, status
 from PIL import Image as PILImage
+from PIL import ImageOps
 from PIL.ExifTags import GPSTAGS, TAGS
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.models import Image
 from app.services.camera_sensors import resolve_sensor_width
+from app.services.object_storage import ObjectStorage
 from app.services.task_service import TaskService
 
 logger = logging.getLogger(__name__)
@@ -45,6 +47,47 @@ def _sanitize_filename(filename: str) -> str:
     return safe
 
 
+def create_thumbnail(image_path: str, thumbnail_path: str, size=(300, 300)) -> bool:
+    """生成可用于列表展示的 JPEG 缩略图，兼容带透明通道的 PNG。"""
+    try:
+        thumbnail_file = Path(thumbnail_path)
+        thumbnail_file.parent.mkdir(exist_ok=True, parents=True)
+        temporary_path = thumbnail_file.with_suffix(".tmp")
+        with PILImage.open(image_path) as source:
+            image = ImageOps.exif_transpose(source).convert("RGB")
+            image.thumbnail(size)
+            image.save(temporary_path, "JPEG", quality=80, optimize=True)
+        temporary_path.replace(thumbnail_file)
+        return True
+    except Exception as exc:
+        logger.warning("生成缩略图失败: %s", exc)
+        return False
+
+
+def validate_upload_metadata(filename: str, content_type: str, size: int) -> str:
+    """校验浏览器直传前的文件元数据，返回安全文件名。"""
+    safe_filename = _sanitize_filename(filename)
+    ext = os.path.splitext(safe_filename)[1].lower()
+    if ext not in ALLOWED_EXTENSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"不支持的文件类型: {ext or '<empty>'}",
+        )
+    if (content_type or "").lower() not in ALLOWED_MIME_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"不支持的 MIME 类型: {content_type or '<empty>'}",
+        )
+    if size <= 0:
+        raise HTTPException(status_code=400, detail="图片文件不能为空")
+    if size > MAX_FILE_SIZE:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"单个文件大小超过 {MAX_FILE_SIZE // (1024 * 1024)}MB 限制",
+        )
+    return safe_filename
+
+
 class UploadService:
     """上传服务"""
 
@@ -53,6 +96,7 @@ class UploadService:
         settings = get_settings()
         self.UPLOAD_DIR = settings.UPLOAD_DIR
         self.THUMBNAIL_DIR = settings.THUMBNAIL_DIR
+        self.storage = ObjectStorage()
         # 确保目录存在
         Path(self.UPLOAD_DIR).mkdir(exist_ok=True, parents=True)
         Path(self.THUMBNAIL_DIR).mkdir(exist_ok=True, parents=True)
@@ -84,21 +128,11 @@ class UploadService:
 
         for file in files:
             # 1) 扩展名校验
+            content_type = (file.content_type or "").lower()
             safe_filename = _sanitize_filename(file.filename or "")
             ext = os.path.splitext(safe_filename)[1].lower()
-            if ext not in ALLOWED_EXTENSIONS:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"不支持的文件类型: {ext or '<empty>'}",
-                )
-
-            # 2) MIME 校验
-            content_type = (file.content_type or "").lower()
-            if content_type not in ALLOWED_MIME_TYPES:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"不支持的 MIME 类型: {content_type or '<empty>'}",
-                )
+            if ext not in ALLOWED_EXTENSIONS or content_type not in ALLOWED_MIME_TYPES:
+                validate_upload_metadata(safe_filename, content_type, 1)
 
             image_id = uuid4()
             file_path = f"{self.UPLOAD_DIR}/{image_id}_{safe_filename}"
@@ -157,12 +191,30 @@ class UploadService:
             thumbnail_path = f"{self.THUMBNAIL_DIR}/{image_id}.jpg"
             self._create_thumbnail(file_path, thumbnail_path)
 
+            storage_path = file_path
+            if self.storage.enabled:
+                try:
+                    storage_path = self.storage.upload_original(
+                        file_path, str(task_id), str(image_id), safe_filename
+                    )
+                    self.storage.upload_thumbnail(thumbnail_path, str(image_id))
+                except Exception as exc:
+                    self.storage.delete_remote(storage_path)
+                    self._cleanup(file_path)
+                    self._cleanup(thumbnail_path)
+                    raise HTTPException(
+                        status_code=status.HTTP_502_BAD_GATEWAY,
+                        detail=f"上传 COS 失败: {exc}",
+                    )
+                self._cleanup(file_path)
+                self._cleanup(thumbnail_path)
+
             # 数据库记录
             image = Image(
                 id=str(image_id),
                 task_id=str(task_id),
                 filename=safe_filename,
-                storage_path=file_path,
+                storage_path=storage_path,
                 latitude=exif_data.get("latitude"),
                 longitude=exif_data.get("longitude"),
                 altitude=exif_data.get("altitude"),
@@ -348,9 +400,4 @@ class UploadService:
 
     def _create_thumbnail(self, image_path: str, thumbnail_path: str, size=(300, 300)):
         """生成缩略图"""
-        try:
-            with PILImage.open(image_path) as img:
-                img.thumbnail(size)
-                img.save(thumbnail_path, "JPEG", quality=85)
-        except Exception as e:
-            logger.warning("生成缩略图失败: %s", e)
+        create_thumbnail(image_path, thumbnail_path, size)

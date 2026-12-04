@@ -124,8 +124,16 @@ const TaskList: React.FC = () => {
     setLoading(true);
     try {
       const params = regionId ? { region_id: regionId } : undefined;
-      const data = await taskApi.getTasks(params);
-      setTasks(data.items || []);
+      // 工作台统计与本地翻页需要完整列表；分批读取，不能只取默认的前 20 条。
+      const allTasks: Task[] = [];
+      const limit = 100;
+      for (let skip = 0; ; skip += limit) {
+        const data = await taskApi.getTasks({ ...params, skip, limit });
+        const items: Task[] = data.items || [];
+        allTasks.push(...items);
+        if (items.length < limit) break;
+      }
+      setTasks(allTasks);
     } catch (error) {
       message.error('获取任务列表失败');
     } finally {

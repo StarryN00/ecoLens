@@ -480,6 +480,79 @@ class TestProcessImageSyncSmoke:
         assert task.processed_images == 1
 
 
+class TestThumbnailUploadToCos:
+    """开启 COS 时，检测流程要把生成的缩略图也上传到 COS。"""
+
+    @pytest.fixture(autouse=True)
+    def _prepare_db(self):
+        Base.metadata.create_all(sync_engine)
+        yield
+
+    @pytest.mark.parametrize("cos_enabled", [True, False])
+    def test_uploads_thumbnail_only_when_cos_enabled(
+        self, tmp_path, monkeypatch, cos_enabled
+    ):
+        from app.tasks import inference_tasks as it
+
+        img_path = tmp_path / "thumb.jpg"
+        PILImage.new("RGB", (8, 8), color="white").save(img_path, "JPEG")
+        task_id = str(uuid.uuid4())
+        image_id = str(uuid.uuid4())
+        with SyncSessionLocal() as db:
+            owner_id = _ensure_owner(db)
+            db.add(
+                InspectionTask(
+                    id=task_id,
+                    task_name="thumb-cos",
+                    total_images=1,
+                    processed_images=0,
+                    status="processing",
+                    owner_id=owner_id,
+                )
+            )
+            db.add(
+                Image(
+                    id=image_id,
+                    task_id=task_id,
+                    filename="thumb.jpg",
+                    storage_path=f"cos://bucket/{image_id}.jpg",
+                    has_gps=False,
+                )
+            )
+            db.commit()
+
+        uploads = []
+
+        class _FakeStorage:
+            enabled = cos_enabled
+
+            def local_image_path(self, _image_id, _filename, _storage_path):
+                return str(img_path)
+
+            def upload_thumbnail(self, local_path, uploaded_image_id):
+                assert os.path.exists(local_path)
+                uploads.append((local_path, uploaded_image_id))
+
+        class _StubDetector:
+            def detect(self, _path):
+                return []
+
+        class _StubClassifier:
+            def classify(self, _path):
+                import numpy as np
+
+                return False, 0.0, np.zeros((1, 1), dtype="uint8")
+
+        monkeypatch.setattr(it, "ObjectStorage", _FakeStorage)
+        monkeypatch.setattr(it, "_nest_detector", _StubDetector())
+        monkeypatch.setattr(it, "_tree_classifier", _StubClassifier())
+
+        assert it.process_image_sync(task_id, image_id)["status"] == "success"
+
+        expected = f"{get_settings().THUMBNAIL_DIR}/{image_id}.jpg"
+        assert uploads == ([(expected, image_id)] if cos_enabled else [])
+
+
 # ---------------------------------------------------------------------------
 # B1: _attach_gps_to_detections 在 EXIF 缺失时必须跳过 GPS 反算
 # ---------------------------------------------------------------------------
@@ -546,6 +619,73 @@ class TestAttachGpsExifGuard:
         assert out[0]["geo_longitude"] is not None
         # 非 0 偏移 -> 必然不等于拍摄点本身
         assert out[0]["geo_latitude"] != 31.0 or out[0]["geo_longitude"] != 121.0
+
+    @staticmethod
+    def _saved_image(**overrides):
+        values = {
+            "latitude": 31.0,
+            "longitude": 121.0,
+            "altitude": 50.0,
+            "focal_length": 24.0,
+            "sensor_width": 13.2,
+            "has_gps": True,
+        }
+        values.update(overrides)
+        return Image(**values)
+
+    @staticmethod
+    def _location(image):
+        return (
+            image.latitude,
+            image.longitude,
+            image.altitude,
+            image.focal_length,
+            image.sensor_width,
+            image.has_gps,
+        )
+
+    @pytest.mark.parametrize(
+        "exif",
+        [
+            {"has_gps": False},
+            # 有别的拍摄参数，但没有经纬度：不能和库里的旧值混用
+            {"altitude": 80.0, "focal_length": 9.0, "has_gps": False},
+            # 只有纬度，不是完整的位置
+            {"latitude": 32.0, "has_gps": True},
+        ],
+    )
+    def test_keeps_saved_location_without_photo_gps(self, exif):
+        from app.tasks import inference_tasks as it
+
+        image = self._saved_image()
+        it._update_location_from_exif(image, exif)
+        assert self._location(image) == (31.0, 121.0, 50.0, 24.0, 13.2, True)
+
+    def test_photo_gps_replaces_saved_location_as_a_set(self):
+        from app.tasks import inference_tasks as it
+
+        image = self._saved_image()
+        it._update_location_from_exif(
+            image,
+            {
+                "latitude": 0.0,  # 0 是有效坐标，不能当成没有 GPS
+                "longitude": 122.0,
+                "altitude": 80.0,
+                "focal_length": 9.0,
+                "sensor_width": None,
+                "has_gps": True,
+            },
+        )
+        assert self._location(image) == (0.0, 122.0, 80.0, 9.0, None, True)
+
+    def test_fills_location_fields_when_nothing_saved(self):
+        from app.tasks import inference_tasks as it
+
+        image = Image()
+        it._update_location_from_exif(
+            image, {"altitude": 80.0, "focal_length": 9.0, "has_gps": False}
+        )
+        assert self._location(image) == (None, None, 80.0, 9.0, None, False)
 
     def test_end_to_end_missing_exif_writes_null_geo(self, tmp_path, monkeypatch):
         """跑一遍完整 process_image_sync：缺 sensor_width 时
@@ -683,7 +823,9 @@ class TestAttachGpsExifGuard:
 
         with SyncSessionLocal() as db:
             raws = db.query(RawNestDetection).filter_by(image_id=image_id).all()
+            saved = db.query(Image).filter_by(id=image_id).one()
 
         assert len(raws) == 1
         assert raws[0].geo_latitude is not None
         assert raws[0].geo_longitude is not None
+        assert self._location(saved) == (31.0, 121.0, 50.0, 24.0, 13.2, True)

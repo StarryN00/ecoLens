@@ -15,6 +15,8 @@ import uuid
 os.environ.setdefault("SECRET_KEY", "test-secret-key-only-for-pytest-DO-NOT-USE")
 os.environ.setdefault("DATABASE_URL", "sqlite+aiosqlite:///./test_auth.sqlite")
 os.environ.setdefault("CELERY_BROKER_URL", "sqla+sqlite:///./test_celerydb.sqlite")
+os.environ.setdefault("CELERY_RESULT_BACKEND", "db+sqlite:///./test_celerydb.sqlite")
+os.environ.setdefault("COS_ENABLED", "false")
 os.environ.setdefault(
     "CORS_ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:5173"
 )
