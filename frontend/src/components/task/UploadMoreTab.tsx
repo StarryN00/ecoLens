@@ -1,8 +1,12 @@
 import React, { useState } from 'react';
-import { Alert, Button, Card, Progress, Space, Tag, Upload, message } from 'antd';
-import { UploadOutlined } from '@ant-design/icons';
+import { Alert, Button, Card, Space, Tag, Upload, message } from 'antd';
+import Icon from '../Icon';
 import { taskApi } from '../../services/api';
 import type { Task } from '../../types/task';
+import { getStatusTag } from './taskUtils';
+import UploadProgress from './UploadProgress';
+import UploadLeaveGuard from './UploadLeaveGuard';
+import { trackUpload } from '../../utils/uploadGuard';
 
 interface Props {
   task: Task;
@@ -24,10 +28,12 @@ const UploadMoreTab: React.FC<Props> = ({ task, onUploaded }) => {
     }
 
     setUploading(true);
-    setUploadProgress(0);
+    setUploadProgress(null);
     try {
       const files = fileList.map((file) => file.originFileObj || file) as File[];
-      const result = await taskApi.uploadImagesDirectlyToCos(task.id, files, setUploadProgress);
+      const result = await trackUpload(() =>
+        taskApi.uploadImagesDirectlyToCos(task.id, files, setUploadProgress),
+      );
       const uploaded = (result as any)?.uploaded ?? fileList.length;
       message.success(`已追加上传 ${uploaded} 张图片，系统开始处理新增图片`);
       setFileList([]);
@@ -56,6 +62,7 @@ const UploadMoreTab: React.FC<Props> = ({ task, onUploaded }) => {
 
   return (
     <Card title="追加上传">
+      <UploadLeaveGuard uploading={uploading} />
       <Space direction="vertical" size={16} style={{ width: '100%' }}>
         <Alert
           type={isTaskBusy ? 'warning' : 'info'}
@@ -73,29 +80,18 @@ const UploadMoreTab: React.FC<Props> = ({ task, onUploaded }) => {
         />
 
         <Space size={8} wrap>
-          <Tag color="green">当前图片 {task.total_images || 0}</Tag>
-          <Tag color={task.status === 'completed' ? 'green' : 'orange'}>
-            {task.status}
-          </Tag>
+          <Tag>当前图片 {task.total_images || 0}</Tag>
+          {getStatusTag(task.status, task.total_images)}
           <Tag>已选择 {fileList.length}</Tag>
         </Space>
 
         <Upload {...uploadProps}>
-          <Button icon={<UploadOutlined />} disabled={isTaskBusy || uploading}>
+          <Button icon={<Icon name="upload" />} disabled={isTaskBusy || uploading}>
             选择图片
           </Button>
         </Upload>
 
-        {uploading && (
-          <Alert
-            type="info"
-            showIcon
-            message="正在上传图片，请勿刷新或关闭页面"
-            description="图片上传完成后，系统会自动开始识别。请等待上传与确认完成。"
-          />
-        )}
-
-        {uploading && <Progress percent={uploadProgress ?? 0} status="active" />}
+        {uploading && <UploadProgress percent={uploadProgress} />}
 
         <Button
           type="primary"

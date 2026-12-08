@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { Button, Modal, message } from 'antd';
-import { DownloadOutlined, FilePdfOutlined, FileExcelOutlined, FileWordOutlined } from '@ant-design/icons';
+import Icon from './Icon';
 import { downloadTaskReportDocx } from '../services/api';
+import { SEVERITY_TEXT } from './task/taskUtils';
+import { formatServerTime } from '../utils/time';
 
 interface Nest {
   id: string;
@@ -30,9 +32,15 @@ interface ReportData {
 
 interface ReportGeneratorProps {
   data: ReportData;
+  primary?: boolean;
+  // 虫巢数据没有取全时不能导出，否则报告会少内容
+  disabled?: boolean;
 }
 
-const ReportGenerator: React.FC<ReportGeneratorProps> = ({ data }) => {
+// 没有分级时写“未分级”，不能当成轻度
+const severityText = (severity?: string | null) => SEVERITY_TEXT[severity ?? ''] ?? '未分级';
+
+const ReportGenerator: React.FC<ReportGeneratorProps> = ({ data, primary = true, disabled = false }) => {
   const [modalVisible, setModalVisible] = useState(false);
   const [wordLoading, setWordLoading] = useState(false);
   const [pdfLoading, setPdfLoading] = useState(false);
@@ -66,8 +74,8 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({ data }) => {
       doc.text(`操作员: ${data.operator || '-'}`, 20, 70);
       doc.text(`地块面积: ${data.plot_area_mu != null ? `${data.plot_area_mu} 亩` : '-'}`, 20, 80);
       doc.text(`林业局小班号: ${data.forestry_sub_compartment || '-'}`, 20, 90);
-      doc.text(`创建时间: ${new Date(data.created_at).toLocaleString()}`, 20, 100);
-      doc.text(`完成时间: ${data.completed_at ? new Date(data.completed_at).toLocaleString() : '-'}`, 20, 110);
+      doc.text(`创建时间: ${formatServerTime(data.created_at)}`, 20, 100);
+      doc.text(`完成时间: ${data.completed_at ? formatServerTime(data.completed_at) : '-'}`, 20, 110);
 
       // 统计信息
       doc.text('统计信息', 20, 125);
@@ -80,7 +88,7 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({ data }) => {
         nest.nest_code,
         nest.latitude.toFixed(6),
         nest.longitude.toFixed(6),
-        nest.severity === 'severe' ? '重度' : nest.severity === 'medium' ? '中度' : '轻度',
+        severityText(nest.severity),
         `${(nest.confidence * 100).toFixed(1)}%`,
         nest.detection_count
       ]);
@@ -115,8 +123,8 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({ data }) => {
       ['操作员', data.operator || '-'],
       ['地块面积', data.plot_area_mu != null ? `${data.plot_area_mu} 亩` : '-'],
       ['林业局小班号', data.forestry_sub_compartment || '-'],
-      ['创建时间', new Date(data.created_at).toLocaleString()],
-      ['完成时间', data.completed_at ? new Date(data.completed_at).toLocaleString() : '-'],
+      ['创建时间', formatServerTime(data.created_at)],
+      ['完成时间', data.completed_at ? formatServerTime(data.completed_at) : '-'],
       ['图片总数', data.total_images],
       ['已处理', data.processed_images],
       ['疑似虫巢点', data.nests.length],
@@ -129,7 +137,7 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({ data }) => {
       '编号': nest.nest_code,
       '纬度': nest.latitude,
       '经度': nest.longitude,
-      '严重程度': nest.severity === 'severe' ? '重度' : nest.severity === 'medium' ? '中度' : '轻度',
+      '严重程度': severityText(nest.severity),
       '置信度': `${(nest.confidence * 100).toFixed(1)}%`,
       '候选支持数': nest.detection_count,
     }));
@@ -146,7 +154,7 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({ data }) => {
       编号: nest.nest_code,
       纬度: nest.latitude,
       经度: nest.longitude,
-      严重程度: nest.severity,
+      严重程度: severityText(nest.severity),
       置信度: nest.confidence,
       候选支持数: nest.detection_count,
     }));
@@ -179,8 +187,9 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({ data }) => {
   return (
     <>
       <Button 
-        type="primary" 
-        icon={<DownloadOutlined />}
+        type={primary ? 'primary' : 'default'}
+        disabled={disabled}
+        icon={<Icon name="download" />}
         onClick={() => setModalVisible(true)}
       >
         导出报告
@@ -193,9 +202,10 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({ data }) => {
         footer={null}
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {disabled && <span role="status">数据还没有取完整，暂时不能导出。请重新加载后再试。</span>}
           <Button 
-            icon={<FilePdfOutlined />} 
             size="large"
+            disabled={disabled}
             onClick={exportPDF}
             loading={pdfLoading}
             block
@@ -203,16 +213,16 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({ data }) => {
             导出PDF报告
           </Button>
           <Button 
-            icon={<FileExcelOutlined />} 
             size="large"
+            disabled={disabled}
             onClick={exportExcel}
             block
           >
             导出Excel报告
           </Button>
           <Button
-            icon={<FileWordOutlined />}
             size="large"
+            disabled={disabled}
             onClick={exportWord}
             loading={wordLoading}
             block
@@ -221,6 +231,7 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({ data }) => {
           </Button>
           <Button 
             size="large"
+            disabled={disabled}
             onClick={exportCSV}
             block
           >

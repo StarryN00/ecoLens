@@ -1,27 +1,16 @@
-import React, { useEffect, useState } from 'react';
-import { Table, Button, Tag, Space, Card, Cascader, message, Progress } from 'antd';
-import {
-  CompassOutlined,
-  EyeOutlined,
-  FileImageOutlined,
-  PlusOutlined,
-  RadarChartOutlined,
-  WarningOutlined,
-} from '@ant-design/icons';
-import { useNavigate } from 'react-router-dom';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Button, Cascader, Empty, Grid, Input, Pagination, Progress, Segmented, Skeleton, Table } from 'antd';
+import type { ColumnsType } from 'antd/es/table';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import Icon from '../components/Icon';
+import Notice from '../components/Notice';
+import { getStatusTag, percentOf } from '../components/task/taskUtils';
+import { formatServerTime } from '../utils/time';
 import { regionApi, taskApi } from '../services/api';
+import type { Task } from '../types/task';
+import { fetchAll } from '../utils/fetchAll';
 
-interface Task {
-  id: string;
-  task_name: string;
-  area_name: string;
-  operator: string;
-  region_path?: string | null;
-  status: string;
-  total_images: number;
-  processed_images: number;
-  created_at: string;
-}
+const PAGE_SIZE = 10;
 
 interface RegionNode {
   id: string;
@@ -35,361 +24,383 @@ interface CascaderOption {
   children?: CascaderOption[];
 }
 
-interface RegionSituation {
-  name: string;
-  taskCount: number;
-  activeCount: number;
-  failedCount: number;
-  totalImages: number;
-  processedImages: number;
-  isUnassigned: boolean;
-}
-
 const toCascaderOptions = (nodes: RegionNode[]): CascaderOption[] =>
   nodes.map((n) => ({
     value: n.id,
     label: n.name,
-    children:
-      n.children && n.children.length > 0
-        ? toCascaderOptions(n.children)
-        : undefined,
+    children: n.children?.length ? toCascaderOptions(n.children) : undefined,
   }));
 
-const getRegionSituationName = (task: Task) => {
-  if (!task.region_path) return '未分配';
-  const parts = task.region_path.split('/').filter(Boolean);
-  return parts[1] || parts[0] || task.area_name || '未分配';
+// 把选中的 [市, 区, 街镇] id 转成路径，例如“示例市/东湖区”
+const toRegionPath = (ids: string[], options: CascaderOption[]) => {
+  const names: string[] = [];
+  let level: CascaderOption[] | undefined = options;
+  for (const id of ids) {
+    const node: CascaderOption | undefined = level?.find((item) => item.value === id);
+    if (!node) return null;
+    names.push(node.label);
+    level = node.children;
+  }
+  return names.join('/');
 };
 
-const buildRegionSituations = (tasks: Task[]): RegionSituation[] => {
-  const byRegion = new Map<string, RegionSituation>();
+const isActive = (task: Task) => task.status === 'uploading' || task.status === 'processing';
 
-  tasks.forEach((task) => {
-    const name = getRegionSituationName(task);
-    const isUnassigned = !task.region_path;
-    const current =
-      byRegion.get(name) ||
-      ({
-        name,
-        taskCount: 0,
-        activeCount: 0,
-        failedCount: 0,
-        totalImages: 0,
-        processedImages: 0,
-        isUnassigned,
-      } satisfies RegionSituation);
-
-    current.taskCount += 1;
-    current.activeCount += ['uploading', 'processing'].includes(task.status)
-      ? 1
-      : 0;
-    current.failedCount += task.status === 'failed' ? 1 : 0;
-    current.totalImages += task.total_images || 0;
-    current.processedImages += task.processed_images || 0;
-    current.isUnassigned = current.isUnassigned || isUnassigned;
-    byRegion.set(name, current);
-  });
-
-  return Array.from(byRegion.values()).sort((a, b) => {
-    const aFollowUp = a.activeCount + a.failedCount;
-    const bFollowUp = b.activeCount + b.failedCount;
-    return (
-      bFollowUp - aFollowUp ||
-      b.totalImages - a.totalImages ||
-      b.taskCount - a.taskCount ||
-      a.name.localeCompare(b.name, 'zh-CN')
-    );
-  });
+const STATUS_FILTERS = {
+  all: { label: '全部', test: () => true },
+  active: { label: '进行中', test: isActive },
+  failed: { label: '检测失败', test: (task: Task) => task.status === 'failed' },
+  completed: { label: '已完成', test: (task: Task) => task.status === 'completed' },
 };
+type StatusFilter = keyof typeof STATUS_FILTERS;
+
+const TaskProgress: React.FC<{ task: Task }> = ({ task }) =>
+  task.total_images > 0 ? (
+    <div className="task-progress">
+      <span className="num">{task.processed_images} / {task.total_images}</span>
+      {task.status !== 'completed' && (
+        <Progress
+          percent={percentOf(task.processed_images, task.total_images)}
+          showInfo={false}
+          size="small"
+          status={task.status === 'failed' ? 'exception' : 'normal'}
+        />
+      )}
+    </div>
+  ) : (
+    <span className="muted">还没有图片</span>
+  );
 
 const TaskList: React.FC = () => {
-  const [tasks, setTasks] = useState<Task[]>([]);
-  const [loading, setLoading] = useState(false);
+  // null 表示还没有取到，不等于没有任务
+  const [tasks, setTasks] = useState<Task[] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const [regionOptions, setRegionOptions] = useState<CascaderOption[]>([]);
+  const [regionFailed, setRegionFailed] = useState(false);
+  const [regionLoaded, setRegionLoaded] = useState(false);
+  const [page, setPage] = useState(1);
+  const [params, setParams] = useSearchParams();
+  const requestRef = useRef(0);
   const navigate = useNavigate();
+  const screens = Grid.useBreakpoint();
+  const wide = screens.lg !== false; // 992px 以下逐条显示
+  const roomy = screens.xl !== false; // 1200px 以下把区域放到任务名称下面
 
-  useEffect(() => {
-    fetchTasks();
+  const load = useCallback(async () => {
+    const request = ++requestRef.current;
+    setLoading(true);
+    setFailed(false);
+    setRegionFailed(false);
     regionApi
       .getTree()
-      .then((data: any) => setRegionOptions(toCascaderOptions(data?.items || [])))
-      .catch(() => {});
+      .then((data: any) => {
+        setRegionOptions(toCascaderOptions(data?.items || []));
+        setRegionLoaded(true);
+      })
+      .catch(() => setRegionFailed(true));
+    try {
+      // 统计和筛选需要完整列表；分批读取，不能只取默认的前 20 条。
+      const all = await fetchAll<Task>((page) => taskApi.getTasks(page), 100);
+      if (request === requestRef.current) setTasks(all);
+    } catch {
+      if (request === requestRef.current) setFailed(true);
+    } finally {
+      if (request === requestRef.current) setLoading(false);
+    }
   }, []);
 
-  /**
-   * region_id 过滤透传给后端（TaskService.list_tasks 在 SQL WHERE 处理），
-   * 不是前端对当前页结果再筛——否则会漏掉不在当前页的匹配任务。
-   */
-  const fetchTasks = async (regionId?: string) => {
-    setLoading(true);
-    try {
-      const params = regionId ? { region_id: regionId } : undefined;
-      // 工作台统计与本地翻页需要完整列表；分批读取，不能只取默认的前 20 条。
-      const allTasks: Task[] = [];
-      const limit = 100;
-      for (let skip = 0; ; skip += limit) {
-        const data = await taskApi.getTasks({ ...params, skip, limit });
-        const items: Task[] = data.items || [];
-        allTasks.push(...items);
-        if (items.length < limit) break;
+  useEffect(() => {
+    load();
+    return () => {
+      requestRef.current += 1;
+    };
+  }, [load]);
+
+  // 筛选条件放在网址里，从详情返回或刷新后还在
+  const statusParam = params.get('status') as StatusFilter | null;
+  const status: StatusFilter = statusParam && statusParam in STATUS_FILTERS ? statusParam : 'all';
+  const keyword = params.get('q') ?? '';
+  const regionParam = params.get('region') ?? '';
+  const regionIds = regionParam ? regionParam.split(',') : [];
+  const regionPath = regionParam ? toRegionPath(regionIds, regionOptions) : null;
+  // 网址里有区域条件，但区域还没有加载出来或已经不存在：不能假装已经筛选
+  const regionPending = !!regionParam && !regionPath && !regionLoaded && !regionFailed;
+  const regionInvalid = !!regionParam && !regionPath && !regionPending;
+  const hasFilter = status !== 'all' || !!keyword || !!regionParam;
+
+  const setParam = (key: string, value: string) => {
+    setPage(1);
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (value) next.set(key, value);
+        else next.delete(key);
+        return next;
+      },
+      { replace: true },
+    );
+  };
+  const clearFilters = () => {
+    setPage(1);
+    setParams({}, { replace: true });
+  };
+
+  const all = useMemo(() => tasks ?? [], [tasks]);
+  // 先按区域和关键词筛选，再计算各状态的数量
+  const scoped = useMemo(() => {
+    const word = keyword.trim().toLowerCase();
+    return all.filter((task) => {
+      if (
+        regionPath &&
+        task.region_path !== regionPath &&
+        !task.region_path?.startsWith(`${regionPath}/`)
+      ) {
+        return false;
       }
-      setTasks(allTasks);
-    } catch (error) {
-      message.error('获取任务列表失败');
-    } finally {
-      setLoading(false);
-    }
-  };
+      return (
+        !word ||
+        [task.task_name, task.area_name, task.operator].some((text) =>
+          text?.toLowerCase().includes(word),
+        )
+      );
+    });
+  }, [all, keyword, regionPath]);
+  const visible = scoped.filter(STATUS_FILTERS[status].test);
+  const currentPage = Math.min(page, Math.max(1, Math.ceil(visible.length / PAGE_SIZE)));
 
-  // Cascader 选到街镇(town,叶子)即按该 town 过滤；清空则取消过滤
-  const handleRegionFilter = (value: unknown) => {
-    const path = (value as string[]) || [];
-    const townId = path.length === 3 ? path[2] : undefined;
-    fetchTasks(townId);
-  };
+  const activeCount = all.filter(isActive).length;
+  const failedCount = all.filter(STATUS_FILTERS.failed.test).length;
+  const unassignedCount = all.filter((task) => !task.region_path).length;
+  const totalImages = all.reduce((sum, task) => sum + (task.total_images || 0), 0);
+  const processedImages = all.reduce((sum, task) => sum + (task.processed_images || 0), 0);
 
-  const getStatusTag = (status: string) => {
-    const statusMap: Record<string, { color: string; text: string }> = {
-      uploading: { color: 'blue', text: '上传中' },
-      processing: { color: 'orange', text: '处理中' },
-      completed: { color: 'green', text: '已完成' },
-      failed: { color: 'red', text: '失败' },
-    };
-    const { color, text } = statusMap[status] || {
-      color: 'default',
-      text: status,
-    };
-    return <Tag color={color}>{text}</Tag>;
-  };
+  // 按区汇总，需要跟进的排在前面
+  const districts = useMemo(() => {
+    const map = new Map<string, { name: string; tasks: number; images: number; done: number; follow: number }>();
+    all.forEach((task) => {
+      const parts = task.region_path?.split('/').filter(Boolean) ?? [];
+      const name = parts.length ? parts.slice(0, 2).join(' / ') : '未分配区域';
+      const row = map.get(name) ?? { name, tasks: 0, images: 0, done: 0, follow: 0 };
+      row.tasks += 1;
+      row.images += task.total_images || 0;
+      row.done += task.processed_images || 0;
+      if (isActive(task) || task.status === 'failed') row.follow += 1;
+      map.set(name, row);
+    });
+    return [...map.values()].sort((a, b) => b.follow - a.follow || b.images - a.images);
+  }, [all]);
 
-  const completedTasks = tasks.filter((task) => task.status === 'completed').length;
-  const activeTasks = tasks.filter((task) =>
-    ['uploading', 'processing'].includes(task.status),
-  ).length;
-  const totalImages = tasks.reduce((sum, task) => sum + (task.total_images || 0), 0);
-  const processedImages = tasks.reduce(
-    (sum, task) => sum + (task.processed_images || 0),
-    0,
-  );
-  const processedPercent = totalImages
-    ? Math.round((processedImages / totalImages) * 100)
-    : 0;
-  const regionSituations = buildRegionSituations(tasks);
-  const coveredRegionCount = regionSituations.filter(
-    (item) => !item.isUnassigned,
-  ).length;
-  const unassignedTasks = tasks.filter((task) => !task.region_path).length;
-  const followUpTasks = tasks.filter((task) =>
-    ['uploading', 'processing', 'failed'].includes(task.status),
-  ).length;
-  const topRegionSituations = regionSituations.slice(0, 5);
-
-  const columns = [
-    { title: '任务名称', dataIndex: 'task_name', key: 'task_name' },
+  const columns: ColumnsType<Task> = [
     {
-      title: '所属区域',
-      dataIndex: 'region_path',
-      key: 'region_path',
-      render: (p: string | null) =>
-        p ? <span style={{ fontSize: 12 }}>{p}</span> : <Tag>未分配</Tag>,
-    },
-    { title: '巡检区域说明', dataIndex: 'area_name', key: 'area_name' },
-    { title: '操作员', dataIndex: 'operator', key: 'operator' },
-    {
-      title: '状态',
-      dataIndex: 'status',
-      key: 'status',
-      render: (status: string) => getStatusTag(status),
-    },
-    {
-      title: '图片数量',
-      key: 'images',
-      render: (record: Task) =>
-        `${record.processed_images}/${record.total_images}`,
-    },
-    {
-      title: '创建时间',
-      dataIndex: 'created_at',
-      key: 'created_at',
-      render: (date: string) => new Date(date).toLocaleString(),
-    },
-    {
-      title: '操作',
-      key: 'action',
-      render: (record: Task) => (
-        <Space>
-          <Button
-            type="link"
-            icon={<EyeOutlined />}
-            onClick={() => navigate(`/tasks/${record.id}`)}
-          >
-            查看
-          </Button>
-        </Space>
+      title: '任务',
+      key: 'task',
+      render: (_, task) => (
+        <div className="cell-main">
+          <Link to={`/tasks/${task.id}`} onClick={(event) => event.stopPropagation()}>{task.task_name}</Link>
+          <span>
+            {[!roomy && (task.region_path?.split('/').join(' / ') || '未分配区域'), task.area_name, task.operator]
+              .filter(Boolean)
+              .join(' · ') || '—'}
+          </span>
+        </div>
       ),
     },
+    ...(roomy
+      ? [
+          {
+            title: '所属区域',
+            key: 'region',
+            width: 230,
+            render: (_: unknown, task: Task) =>
+              task.region_path?.split('/').join(' / ') || <span className="muted">未分配</span>,
+          },
+        ]
+      : []),
+    { title: '状态', key: 'status', width: 110, render: (_, task) => getStatusTag(task.status, task.total_images) },
+    { title: '已处理图片', key: 'progress', width: 150, render: (_, task) => <TaskProgress task={task} /> },
+    {
+      title: '创建时间',
+      key: 'created',
+      width: 160,
+      render: (_, task) => <span className="num">{formatServerTime(task.created_at)}</span>,
+    },
   ];
+
+  const pager = {
+    current: currentPage,
+    pageSize: PAGE_SIZE,
+    total: visible.length,
+    showSizeChanger: false,
+    onChange: setPage,
+  };
+
+  const empty = hasFilter ? (
+    <Empty image={<Icon name="audit" variant="duo" size={40} />} description="没有找到符合条件的任务">
+      <Button onClick={clearFilters}>清空筛选</Button>
+    </Empty>
+  ) : (
+    <Empty
+      image={<Icon name="audit" variant="duo" size={40} />}
+      description="还没有巡检任务。点右上角的“新建任务”，上传无人机照片后会自动检测"
+    />
+  );
 
   return (
     <div className="eco-page">
       <div className="eco-page-header">
-        <div>
-          <div className="eco-eyebrow">Inspection Command</div>
-          <h1 className="eco-page-title">巡检任务工作台</h1>
-          <div className="eco-page-desc">
-            汇总无人机影像巡检进度、行政区域筛选和虫巢识别任务状态，便于快速进入复核与处置。
+        <div className="min-0">
+          <h1 className="eco-page-title">巡检任务</h1>
+          <div className="eco-page-desc num">
+            {tasks
+              ? `共 ${all.length} 个任务，${activeCount} 个进行中；已处理 ${processedImages} / ${totalImages} 张图片`
+              : failed ? '任务没有加载出来' : '正在加载…'}
           </div>
         </div>
         <div className="eco-actions">
-          <Button
-            type="primary"
-            icon={<PlusOutlined />}
-            onClick={() => navigate('/tasks/create')}
-          >
+          <Button aria-label="刷新" title="刷新" icon={<Icon name="refresh" />} loading={loading && !!tasks} onClick={load} />
+          <Button type="primary" icon={<Icon name="add" />} onClick={() => navigate('/tasks/create')}>
             新建任务
           </Button>
         </div>
       </div>
 
-      <div className="metric-grid">
-        <div className="metric-card">
-          <div className="metric-label">任务总数</div>
-          <div className="metric-value">{tasks.length}</div>
-          <div className="metric-hint">已完成 {completedTasks} 个</div>
-        </div>
-        <div className="metric-card">
-          <div className="metric-label">处理中任务</div>
-          <div className="metric-value">{activeTasks}</div>
-          <div className="metric-hint">上传与推理中的任务</div>
-        </div>
-        <div className="metric-card">
-          <div className="metric-label">影像总量</div>
-          <div className="metric-value">{totalImages}</div>
-          <div className="metric-hint">已处理 {processedImages} 张</div>
-        </div>
-        <div className="metric-card risk">
-          <div className="metric-label">处理进度</div>
-          <div className="metric-value">{processedPercent}%</div>
-          <Progress percent={processedPercent} showInfo={false} strokeColor="#1f7a4d" />
-        </div>
-      </div>
+      {failed && (
+        <Notice
+          tone="error"
+          title={tasks ? '刷新失败，当前显示的是之前的内容' : '任务列表加载失败'}
+          action={<Button onClick={load}>重新加载</Button>}
+        >
+          请检查网络后重试
+        </Notice>
+      )}
+      {failedCount > 0 && status !== 'failed' && (
+        <Notice
+          tone="warning"
+          title={`${failedCount} 个任务检测失败`}
+          action={
+            <Button onClick={() => { setPage(1); setParams({ status: 'failed' }, { replace: true }); }}>
+              查看失败任务
+            </Button>
+          }
+        >
+          这些任务的检测结果不完整
+        </Notice>
+      )}
 
-      <div className="workspace-grid">
-        <Card className="eco-panel" title="任务队列">
-          <div className="eco-toolbar">
-            <div className="eco-filter">
-              <CompassOutlined style={{ color: '#1f7a4d' }} />
-              <span>行政区划</span>
-              <Cascader
-                options={regionOptions}
-                onChange={handleRegionFilter}
-                placeholder="选择 市 / 区 / 街镇"
-                changeOnSelect
-                allowClear
-                style={{ width: 320 }}
+      {regionInvalid && (
+        <Notice
+          tone="warning"
+          title={regionFailed ? '区域没有加载出来，当前没有按区域筛选' : '选择的区域已经不存在，当前没有按区域筛选'}
+          action={
+            regionFailed
+              ? <Button onClick={load}>重新加载</Button>
+              : <Button onClick={() => setParam('region', '')}>清空区域</Button>
+          }
+        />
+      )}
+
+      {!tasks || regionPending ? (
+        !failed && <div className="eco-panel panel-pad"><Skeleton active paragraph={{ rows: 8 }} /></div>
+      ) : (
+        <>
+          <section className="eco-panel" aria-label="任务列表">
+            <div className="eco-toolbar">
+              <div className="scroll-x">
+                <Segmented
+                  aria-label="按状态筛选"
+                  value={status}
+                  onChange={(value) => setParam('status', value === 'all' ? '' : String(value))}
+                  options={(Object.keys(STATUS_FILTERS) as StatusFilter[]).map((key) => ({
+                    value: key,
+                    label: `${STATUS_FILTERS[key].label} ${scoped.filter(STATUS_FILTERS[key].test).length}`,
+                  }))}
+                />
+              </div>
+              <div className="eco-filter">
+                <Cascader
+                  aria-label="按区域筛选"
+                  options={regionOptions}
+                  value={regionPath ? regionIds : undefined}
+                  onChange={(value) => setParam('region', ((value as string[]) || []).join(','))}
+                  placeholder={regionFailed ? '区域加载失败' : '全部区域'}
+                  disabled={regionFailed}
+                  changeOnSelect
+                  allowClear
+                  className="filter-region"
+                />
+                <Input
+                  aria-label="搜索任务名称、巡检区域说明或操作员"
+                  prefix={<Icon name="search" size={16} />}
+                  placeholder="搜索任务、区域说明或操作员"
+                  value={keyword}
+                  onChange={(event) => setParam('q', event.target.value)}
+                  allowClear
+                  className="filter-search"
+                />
+                {hasFilter && <Button type="text" onClick={clearFilters}>清空</Button>}
+              </div>
+            </div>
+
+            {visible.length === 0 ? <div className="panel-pad">{empty}</div> : wide ? (
+              <Table
+                className="task-table"
+                columns={columns}
+                dataSource={visible}
+                rowKey="id"
+                tableLayout="fixed"
+                pagination={{ ...pager, showTotal: (total) => `共 ${total} 个` }}
+                onRow={(task) => ({ onClick: () => navigate(`/tasks/${task.id}`) })}
               />
-            </div>
-            <Space size={8} wrap>
-              <Tag icon={<RadarChartOutlined />} color="green">
-                已完成 {completedTasks}
-              </Tag>
-              <Tag icon={<FileImageOutlined />} color="blue">
-                影像 {totalImages}
-              </Tag>
-            </Space>
-          </div>
-          <Table
-            columns={columns}
-            dataSource={tasks}
-            loading={loading}
-            rowKey="id"
-            scroll={{ x: 980 }}
-            pagination={{ pageSize: 10 }}
-          />
-        </Card>
+            ) : (
+              <>
+                <ul className="task-cards">
+                  {visible.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE).map((task) => (
+                    <li key={task.id}>
+                      <Link to={`/tasks/${task.id}`} className="task-card">
+                        <span className="task-card-head">
+                          <strong>{task.task_name}</strong>
+                          {getStatusTag(task.status, task.total_images)}
+                        </span>
+                        <span className="muted">{task.region_path?.split('/').join(' / ') || '未分配区域'}</span>
+                        <span className="task-card-foot">
+                          <TaskProgress task={task} />
+                          <span className="num muted">{formatServerTime(task.created_at)}</span>
+                        </span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+                <Pagination {...pager} simple align="center" className="task-pager" />
+              </>
+            )}
+          </section>
 
-        <Card className="eco-panel" title="区域态势">
-          <div className="region-situation">
-            <div className="situation-summary">
-              <div className="situation-stat">
-                <span>覆盖区域</span>
-                <strong>{coveredRegionCount}</strong>
+          {districts.length > 0 && (
+            <section aria-labelledby="district-title">
+              <div className="section-head">
+                <h2 id="district-title">各区情况</h2>
+                <span className="muted">
+                  按全部任务统计{unassignedCount > 0 && `，${unassignedCount} 个任务还没有分配区域`}
+                </span>
               </div>
-              <div className="situation-stat">
-                <span>待跟进</span>
-                <strong>{followUpTasks}</strong>
-              </div>
-              <div className="situation-stat warning">
-                <span>未分配</span>
-                <strong>{unassignedTasks}</strong>
-              </div>
-            </div>
-
-            <div className="situation-section-title">区域待跟进排行</div>
-            <div className="region-rank-list">
-              {topRegionSituations.length === 0 ? (
-                <div className="region-rank-empty">暂无巡检任务数据</div>
-              ) : (
-                topRegionSituations.map((item, index) => {
-                  const completion = item.totalImages
-                    ? Math.round((item.processedImages / item.totalImages) * 100)
-                    : 0;
-                  const followUpCount = item.activeCount + item.failedCount;
-
-                  return (
-                    <div className="region-rank-item" key={item.name}>
-                      <div className="rank-index">{index + 1}</div>
-                      <div className="rank-main">
-                        <div className="rank-heading">
-                          <span>{item.name}</span>
-                          <Tag
-                            color={
-                              item.isUnassigned
-                                ? 'default'
-                                : followUpCount > 0
-                                  ? 'orange'
-                                  : 'green'
-                            }
-                          >
-                            {item.isUnassigned
-                              ? '待归档'
-                              : followUpCount > 0
-                                ? '需跟进'
-                                : '稳定'}
-                          </Tag>
-                        </div>
-                        <div className="rank-meta">
-                          <span>{item.taskCount} 个任务</span>
-                          <span>影像 {item.totalImages}</span>
-                          <span>待跟进 {followUpCount}</span>
-                        </div>
-                        <Progress
-                          percent={completion}
-                          showInfo={false}
-                          size="small"
-                          strokeColor={followUpCount > 0 ? '#d97706' : '#1f7a4d'}
-                        />
-                      </div>
+              <ul className="district-grid">
+                {districts.map((item) => (
+                  <li key={item.name} className="district">
+                    <div className="district-head">
+                      <strong>{item.name}</strong>
+                      {item.follow > 0 && <span className="chip chip-medium">{item.follow} 个待跟进</span>}
                     </div>
-                  );
-                })
-              )}
-            </div>
-          </div>
-          <Space direction="vertical" size={10} style={{ marginTop: 16, width: '100%' }}>
-            <Tag color="green">三级目录筛选：市 / 区 / 街镇</Tag>
-            <Tag color={followUpTasks > 0 ? 'orange' : 'green'} icon={<WarningOutlined />}>
-              {followUpTasks > 0
-                ? `待跟进 ${followUpTasks} 个任务`
-                : '当前任务均已完成或无待处理项'}
-            </Tag>
-            {unassignedTasks > 0 && <Tag>未分配 {unassignedTasks}</Tag>}
-            <div style={{ color: '#607065', fontSize: 13 }}>
-              这里按任务状态、行政区划和影像处理进度汇总；虫巢点位和检测框在任务详情页复核。
-            </div>
-          </Space>
-        </Card>
-      </div>
+                    <span className="num muted">
+                      {item.tasks} 个任务 · 已处理 {item.done} / {item.images} 张
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </>
+      )}
     </div>
   );
 };

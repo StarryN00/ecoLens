@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Card, Space, Tag } from 'antd';
+import { Alert, Card } from 'antd';
 import AMapLoader from '@amap/amap-jsapi-loader';
 import type { Nest, TaskImage } from '../../types/task';
-import { getSeverityTag } from './taskUtils';
+import { buildInfoContent, buildPoints, SEVERITY_MARK, severityText, UNGRADED_MARK } from './nestMapUtils';
 
 declare global {
   interface Window {
@@ -17,16 +17,6 @@ interface Props {
   nests: Nest[];
   images: TaskImage[];
   loading: boolean;
-}
-
-interface MapPoint {
-  id: string;
-  code: string;
-  latitude: number;
-  longitude: number;
-  severity: string;
-  confidence?: number;
-  detectionCount?: number;
 }
 
 const AMAP_KEY = import.meta.env.VITE_AMAP_KEY as string | undefined;
@@ -115,36 +105,6 @@ const wgs84ToGcj02 = (lng: number, lat: number): [number, number] => {
   return [lng + dLng, lat + dLat];
 };
 
-const severityColor = (severity: string) => {
-  if (severity === 'severe') return '#c2413b';
-  if (severity === 'medium') return '#d97706';
-  return '#1f7a4d';
-};
-
-const buildPoints = (nests: Nest[], images: TaskImage[]): MapPoint[] => {
-  if (nests.length > 0) {
-    return nests.map((nest) => ({
-      id: nest.id,
-      code: nest.nest_code,
-      latitude: nest.latitude,
-      longitude: nest.longitude,
-      severity: nest.severity,
-      confidence: nest.confidence,
-      detectionCount: nest.detection_count,
-    }));
-  }
-
-  return images
-    .filter((image) => image.has_gps && image.latitude && image.longitude)
-    .map((image) => ({
-      id: image.id,
-      code: image.filename,
-      latitude: image.latitude as number,
-      longitude: image.longitude as number,
-      severity: image.detection?.max_severity || 'light',
-    }));
-};
-
 const NestMap: React.FC<Props> = ({ nests, images, loading }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<any>(null);
@@ -154,6 +114,8 @@ const NestMap: React.FC<Props> = ({ nests, images, loading }) => {
   const [mapReady, setMapReady] = useState(false);
 
   const points = useMemo(() => buildPoints(nests, images), [nests, images]);
+  const byImage = nests.length === 0 && points.length > 0;
+  const hasUngraded = points.some((point) => !SEVERITY_MARK[point.severity ?? '']);
   const center = useMemo<[number, number]>(() => {
     const first = points[0];
     if (!first) return [121.4737, 31.2304];
@@ -218,7 +180,7 @@ const NestMap: React.FC<Props> = ({ nests, images, loading }) => {
 
     points.forEach((point) => {
       const [lng, lat] = wgs84ToGcj02(point.longitude, point.latitude);
-      const color = severityColor(point.severity);
+      const color = SEVERITY_MARK[point.severity ?? ''] ?? UNGRADED_MARK;
       const marker = new AMap.Marker({
         position: [lng, lat],
         anchor: 'center',
@@ -226,23 +188,7 @@ const NestMap: React.FC<Props> = ({ nests, images, loading }) => {
       });
 
       marker.on('click', () => {
-        const confidence =
-          typeof point.confidence === 'number'
-            ? `<div>置信度：${(point.confidence * 100).toFixed(1)}%</div>`
-            : '';
-        const detectionCount =
-          typeof point.detectionCount === 'number'
-            ? `<div>候选支持数：${point.detectionCount}</div>`
-            : '';
-        infoWindowRef.current?.setContent(
-          `<div class="amap-info-window">
-            <strong>${point.code}</strong>
-            <div>坐标：${point.latitude.toFixed(6)}, ${point.longitude.toFixed(6)}</div>
-            <div>严重程度：${point.severity}</div>
-            ${confidence}
-            ${detectionCount}
-          </div>`,
-        );
+        infoWindowRef.current?.setContent(buildInfoContent(point));
         infoWindowRef.current?.open(map, [lng, lat]);
       });
 
@@ -270,17 +216,19 @@ const NestMap: React.FC<Props> = ({ nests, images, loading }) => {
       ) : (
         <>
           <div className="amap-summary">
-            <Space size={8} wrap>
-              <Tag color="green">高德地图</Tag>
-              <Tag>{points.length > 0 ? `${points.length} 个点位` : '暂无点位'}</Tag>
-              {nests.length > 0 && (
-                <>
-                  {getSeverityTag('light')}
-                  {getSeverityTag('medium')}
-                  {getSeverityTag('severe')}
-                </>
-              )}
-            </Space>
+            <strong className="num">
+              {points.length === 0 ? '没有可以显示的位置' : `${points.length} 个${byImage ? '图片位置' : '虫巢点'}`}
+            </strong>
+            {points.length > 0 && (
+              <span className="amap-legend">
+                {[...Object.keys(SEVERITY_MARK), ...(hasUngraded ? [''] : [])].map((key) => (
+                  <span key={key}>
+                    <i className={`risk-dot risk-${key || 'none'}`} />{severityText(key)}
+                  </span>
+                ))}
+              </span>
+            )}
+            {byImage && <span className="muted">按图片位置显示，不是虫巢的位置</span>}
           </div>
           {mapError ? (
             <Alert

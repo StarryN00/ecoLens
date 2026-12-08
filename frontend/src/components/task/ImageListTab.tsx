@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
-import { Card, Table, Tag, Row, Col, Button, message } from 'antd';
-import { DownloadOutlined, FileImageOutlined } from '@ant-design/icons';
+import { Button, Card, Segmented, Table, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import type { TaskImage, Task } from '../../types/task';
-import { getSeverityTag } from './taskUtils';
+import { getSeverityTag, SEVERITY_TEXT } from './taskUtils';
+import Icon from '../Icon';
 import AuthedImage from '../AuthedImage';
 import { taskApi } from '../../services/api';
+import { fetchAll } from '../../utils/fetchAll';
+import { parseServerTime, SERVER_TIME_ZONE } from '../../utils/time';
 
 interface Props {
   images: TaskImage[];
@@ -14,13 +16,13 @@ interface Props {
 }
 
 const ImageListTab: React.FC<Props> = ({ images, task, loading }) => {
-  const [imageFilter, setImageFilter] = useState<'all' | 'with_nest' | 'without_nest'>('all');
+  const [imageFilter, setImageFilter] = useState<'all' | 'with_nest' | 'without_nest' | 'pending'>('all');
   const [exportingCsv, setExportingCsv] = useState(false);
 
   const exportImagesCsv = async () => {
     setExportingCsv(true);
     try {
-      const allImages = await fetchAllTaskImages(task.id, task.total_images, images);
+      const allImages = await fetchAll<TaskImage>((params) => taskApi.getTaskImages(task.id, params));
       const csv = buildImagesCsv(allImages);
       const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
@@ -57,7 +59,6 @@ const ImageListTab: React.FC<Props> = ({ images, task, loading }) => {
             height: 75,
             objectFit: 'cover',
             cursor: 'pointer',
-            border: record.detection?.has_nest ? '2px solid #ff4d4f' : 'none',
           }}
         />
       ),
@@ -74,7 +75,7 @@ const ImageListTab: React.FC<Props> = ({ images, task, loading }) => {
             {record.latitude?.toFixed(6)}, {record.longitude?.toFixed(6)}
           </span>
         ) : (
-          <Tag color="warning">无GPS</Tag>
+          <span className="muted">没有 GPS</span>
         ),
     },
     {
@@ -89,8 +90,8 @@ const ImageListTab: React.FC<Props> = ({ images, task, loading }) => {
       key: 'nest',
       width: 80,
       render: (_: any, record: TaskImage) => {
-        if (!record.detection) return <Tag color="default">未检测</Tag>;
-        return record.detection.has_nest ? <Tag color="red">有</Tag> : <Tag color="default">无</Tag>;
+        if (!record.detection) return <span className="muted">未检测</span>;
+        return record.detection.has_nest ? '有' : '无';
       },
     },
     {
@@ -105,7 +106,7 @@ const ImageListTab: React.FC<Props> = ({ images, task, loading }) => {
       width: 80,
       render: (_: any, record: TaskImage) => {
         if (!record.detection?.has_nest) return '-';
-        return getSeverityTag(record.detection.max_severity || 'light');
+        return getSeverityTag(record.detection.max_severity);
       },
     },
     {
@@ -129,12 +130,14 @@ const ImageListTab: React.FC<Props> = ({ images, task, loading }) => {
 
   const totalImages = images.length;
   const imagesWithNest = images.filter((img) => img.detection?.has_nest).length;
-  const imagesWithoutNest = totalImages - imagesWithNest;
-  const nestRatio = totalImages > 0 ? ((imagesWithNest / totalImages) * 100).toFixed(1) : '0.0';
+  // 没检测的图片不能算作“无疑似”
+  const pendingImages = images.filter((img) => !img.detection).length;
+  const imagesWithoutNest = totalImages - imagesWithNest - pendingImages;
 
   const filteredImages = images.filter((img) => {
     if (imageFilter === 'with_nest') return img.detection?.has_nest;
-    if (imageFilter === 'without_nest') return !img.detection?.has_nest;
+    if (imageFilter === 'without_nest') return !!img.detection && !img.detection.has_nest;
+    if (imageFilter === 'pending') return !img.detection;
     return true;
   });
 
@@ -145,8 +148,7 @@ const ImageListTab: React.FC<Props> = ({ images, task, loading }) => {
       loading={loading}
       extra={
         <Button
-          type="primary"
-          icon={<DownloadOutlined />}
+          icon={<Icon name="download" />}
           onClick={exportImagesCsv}
           loading={exportingCsv}
           disabled={loading || (images.length === 0 && task.total_images === 0)}
@@ -155,50 +157,20 @@ const ImageListTab: React.FC<Props> = ({ images, task, loading }) => {
         </Button>
       }
     >
-      <div style={{ marginBottom: 16, padding: 16, background: '#f5f8f4', borderRadius: 8, border: '1px solid #dce8de' }}>
-        <Row gutter={16} align="middle">
-          <Col>
-            <span style={{ fontWeight: 'bold' }}>
-              <FileImageOutlined style={{ color: '#1f7a4d', marginRight: 6 }} />
-              疑似虫巢统计
-            </span>
-          </Col>
-          <Col>
-            <Tag color="blue">总图片: {totalImages}</Tag>
-          </Col>
-          <Col>
-            <Tag color="red">有疑似: {imagesWithNest} ({nestRatio}%)</Tag>
-          </Col>
-          <Col>
-            <Tag color="green">无疑似: {imagesWithoutNest}</Tag>
-          </Col>
-          <Col flex="auto" style={{ textAlign: 'right' }}>
-            <span style={{ marginRight: 8 }}>筛选：</span>
-            <Button.Group>
-              <Button
-                type={imageFilter === 'all' ? 'primary' : 'default'}
-                size="small"
-                onClick={() => setImageFilter('all')}
-              >
-                全部
-              </Button>
-              <Button
-                type={imageFilter === 'with_nest' ? 'primary' : 'default'}
-                size="small"
-                onClick={() => setImageFilter('with_nest')}
-              >
-                有疑似
-              </Button>
-              <Button
-                type={imageFilter === 'without_nest' ? 'primary' : 'default'}
-                size="small"
-                onClick={() => setImageFilter('without_nest')}
-              >
-                无疑似
-              </Button>
-            </Button.Group>
-          </Col>
-        </Row>
+      <div className="review-filters">
+        <div className="scroll-x">
+          <Segmented
+            aria-label="按检测结果筛选表格"
+            value={imageFilter}
+            onChange={(value) => setImageFilter(value as typeof imageFilter)}
+            options={[
+              { value: 'all', label: `全部 ${totalImages}` },
+              { value: 'with_nest', label: `有疑似 ${imagesWithNest}` },
+              { value: 'without_nest', label: `无疑似 ${imagesWithoutNest}` },
+              ...(pendingImages > 0 ? [{ value: 'pending', label: `未检测 ${pendingImages}` }] : []),
+            ]}
+          />
+        </div>
       </div>
 
       <Table
@@ -212,43 +184,19 @@ const ImageListTab: React.FC<Props> = ({ images, task, loading }) => {
   );
 };
 
-const CSV_PAGE_SIZE = 500;
-
-async function fetchAllTaskImages(
-  taskId: string,
-  totalImages: number,
-  fallbackImages: TaskImage[],
-): Promise<TaskImage[]> {
-  const allImages: TaskImage[] = [];
-  let skip = 0;
-
-  while (totalImages === 0 || allImages.length < totalImages) {
-    const page = await taskApi.getTaskImages(taskId, {
-      skip,
-      limit: CSV_PAGE_SIZE,
-    }) as { items?: TaskImage[] };
-    const items = page.items || [];
-    allImages.push(...items);
-    if (items.length < CSV_PAGE_SIZE) break;
-    skip += CSV_PAGE_SIZE;
-  }
-
-  return allImages.length > 0 ? allImages : fallbackImages;
-}
-
 function buildImagesCsv(images: TaskImage[]): string {
   const rows = images.map((img, index) => [
     index + 1,
     img.filename,
     formatDate(img.capture_time),
-    formatDate(img.created_at),
+    formatDate(img.created_at, true),
     img.has_gps ? formatNumber(img.latitude, 6) : '',
     img.has_gps ? formatNumber(img.longitude, 6) : '',
     formatNumber(img.altitude, 1),
     img.has_gps ? '是' : '否',
     img.detection ? (img.detection.has_nest ? '是' : '否') : '未检测',
     img.detection?.nest_count ?? '',
-    formatSeverity(img.detection?.max_severity),
+    img.detection?.has_nest ? (SEVERITY_TEXT[img.detection.max_severity ?? ''] ?? '未分级') : '',
   ]);
 
   return [
@@ -268,25 +216,16 @@ function formatCsvCell(value: unknown): string {
   return text;
 }
 
-function formatDate(value?: string | null): string {
+// utc=true 用于系统记录的时间，拍摄时间是相机的当地时间
+function formatDate(value?: string | null, utc = false): string {
   if (!value) return '';
-  const date = new Date(value);
+  const date = utc ? parseServerTime(value) : new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString('zh-CN', { hour12: false });
+  return date.toLocaleString('zh-CN', { hour12: false, ...(utc ? { timeZone: SERVER_TIME_ZONE } : {}) });
 }
 
 function formatNumber(value?: number | null, digits = 6): string {
   return typeof value === 'number' ? value.toFixed(digits) : '';
-}
-
-function formatSeverity(value?: string | null): string {
-  if (!value) return '';
-  const severityMap: Record<string, string> = {
-    severe: '重度',
-    medium: '中度',
-    light: '轻度',
-  };
-  return severityMap[value] || value;
 }
 
 function sanitizeDownloadName(name: string): string {

@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Image as AntImage, Skeleton, type ImageProps } from 'antd';
-import { ReloadOutlined, FileImageOutlined } from '@ant-design/icons';
+import { Image as AntImage, Skeleton, Spin, type ImageProps } from 'antd';
+import Icon from './Icon';
 import { fetchAuthedImageUrl } from '../services/api';
+import { forgetImage, loadImageBlob } from '../utils/imageCache';
 
 /**
  * 一个会自动带 Bearer token 取图的 antd <Image> 包装。
@@ -31,6 +32,8 @@ interface AuthedImageProps extends Omit<ImageProps, 'src' | 'preview'> {
   // 传 originalPath（通常是 `...?max_width=0`）后，组件在图片右下角叠一个
   // "原图" 按钮，点击带 token 取未压缩原图并在新标签打开。
   originalPath?: string;
+  // 大图下载期间先显示的小图（通常是已经加载过的缩略图）
+  placeholderPath?: string;
 }
 
 const AuthedImage: React.FC<AuthedImageProps> = ({
@@ -38,11 +41,13 @@ const AuthedImage: React.FC<AuthedImageProps> = ({
   previewPath,
   previewExtra,
   originalPath,
+  placeholderPath,
   fallback,
   style,
   ...rest
 }) => {
   const [src, setSrc] = useState<string | undefined>(undefined);
+  const [placeholderSrc, setPlaceholderSrc] = useState<string | undefined>(undefined);
   const [previewSrc, setPreviewSrc] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [errored, setErrored] = useState(false);
@@ -87,24 +92,34 @@ const AuthedImage: React.FC<AuthedImageProps> = ({
     //   首次 effect 的 fetch 即使在 cleanup 后才 resolve，也会因为自己的
     //   cancelled=true 走 revoke 分支，不会污染第二次 effect 的状态。
     let mainUrl: string | null = null;
+    let placeholderUrl: string | null = null;
     let cancelled = false;
 
     setErrored(false);
     setLoading(true);
     setSrc(undefined);
+    setPlaceholderSrc(undefined);
     setPreviewSrc(undefined);
     if (previewUrlRef.current) {
       URL.revokeObjectURL(previewUrlRef.current);
       previewUrlRef.current = null;
     }
 
+    if (placeholderPath) {
+      loadImageBlob(placeholderPath)
+        .then((blob) => {
+          if (cancelled) return;
+          placeholderUrl = URL.createObjectURL(blob);
+          setPlaceholderSrc(placeholderUrl);
+        })
+        .catch(() => undefined);
+    }
+
     (async () => {
       try {
-        const url = await fetchAuthedImageUrl(path);
-        if (cancelled) {
-          URL.revokeObjectURL(url);
-          return;
-        }
+        const blob = await loadImageBlob(path);
+        if (cancelled) return;
+        const url = URL.createObjectURL(blob);
         mainUrl = url;
         setSrc(url);
         setLoading(false);
@@ -120,12 +135,13 @@ const AuthedImage: React.FC<AuthedImageProps> = ({
     return () => {
       cancelled = true;
       if (mainUrl) URL.revokeObjectURL(mainUrl);
+      if (placeholderUrl) URL.revokeObjectURL(placeholderUrl);
       if (previewUrlRef.current) {
         URL.revokeObjectURL(previewUrlRef.current);
         previewUrlRef.current = null;
       }
     };
-  }, [path, previewPath, retryToken]);
+  }, [path, previewPath, placeholderPath, retryToken]);
 
   // 容器宽高继承自外部 style，给 loading / error 占位时能保持表格行高稳定
   const containerStyle: React.CSSProperties = {
@@ -135,11 +151,20 @@ const AuthedImage: React.FC<AuthedImageProps> = ({
     background: '#fafafa',
     border: '1px solid #f0f0f0',
     borderRadius: 4,
-    color: '#999',
+    color: 'var(--muted)',
     fontSize: 12,
     overflow: 'hidden',
     ...(style || {}),
   };
+
+  if (loading && placeholderSrc) {
+    return (
+      <div className="image-placeholder" style={style} aria-label="加载中">
+        <img src={placeholderSrc} alt="" />
+        <span className="image-placeholder-tag"><Spin size="small" /> 正在加载高清图</span>
+      </div>
+    );
+  }
 
   if (loading) {
     return (
@@ -158,19 +183,20 @@ const AuthedImage: React.FC<AuthedImageProps> = ({
       return <AntImage src={fallback as string} preview={false} style={style} {...rest} />;
     }
     return (
-      <div
-        style={{ ...containerStyle, cursor: 'pointer', flexDirection: 'column' }}
+      <button
+        type="button"
+        style={{ ...containerStyle, fontFamily: 'inherit', cursor: 'pointer', flexDirection: 'column' }}
         title="点击重试"
         onClick={(e) => {
           e.stopPropagation();
           setRetryToken((t) => t + 1);
         }}
       >
-        <FileImageOutlined style={{ fontSize: 16 }} />
+        <Icon name="image" size={16} />
         <span style={{ marginTop: 2 }}>
-          加载失败 <ReloadOutlined />
+          加载失败，点击重试
         </span>
-      </div>
+      </button>
     );
   }
 
@@ -198,6 +224,8 @@ const AuthedImage: React.FC<AuthedImageProps> = ({
       // 放在 rest 之后强制覆盖：罕见情况下 blob URL 拿到了但浏览器渲染
       // 失败（损坏的 JPEG 等），走我们自己的 errored 分支显示重试 UI
       onError={() => {
+        // 下载到的数据打不开，重试时要重新下载
+        forgetImage(path);
         setErrored(true);
       }}
     />
@@ -217,6 +245,7 @@ const AuthedImage: React.FC<AuthedImageProps> = ({
         onClick={handleViewOriginal}
         disabled={openingOriginal}
         title="在新标签查看未压缩原图"
+        className="image-original"
         style={{
           position: 'absolute',
           right: 2,
@@ -231,8 +260,7 @@ const AuthedImage: React.FC<AuthedImageProps> = ({
           cursor: openingOriginal ? 'wait' : 'pointer',
         }}
       >
-        <FileImageOutlined style={{ marginRight: 2 }} />
-        {openingOriginal ? '打开中' : '原图'}
+                {openingOriginal ? '打开中' : '原图'}
       </button>
     </span>
   );

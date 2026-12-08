@@ -70,7 +70,9 @@ class TaskService:
         region_id 非空时按区域过滤——**在数据库层 WHERE**，不是前端拿到
         分页结果后再筛，否则会漏掉不在当前页的匹配任务。
         """
-        query = select(InspectionTask).order_by(desc(InspectionTask.created_at))
+        query = select(InspectionTask).order_by(
+            desc(InspectionTask.created_at), InspectionTask.id
+        )
 
         if status:
             query = query.where(InspectionTask.status == status)

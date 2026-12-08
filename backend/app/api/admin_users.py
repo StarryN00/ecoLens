@@ -56,7 +56,10 @@ async def list_users(
     total_res = await db.execute(select(func.count(User.id)))
     total = total_res.scalar_one()
     res = await db.execute(
-        select(User).order_by(User.created_at).offset(skip).limit(limit)
+        select(User)
+        .order_by(User.created_at, User.id)
+        .offset(skip)
+        .limit(limit)
     )
     users = res.scalars().all()
     return {"items": [_user_dict(u) for u in users], "total": total}
