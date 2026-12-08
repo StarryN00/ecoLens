@@ -18,7 +18,7 @@
 from __future__ import annotations
 
 import io
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 from app.services import docx_style as S
 
@@ -72,7 +72,7 @@ def _section_cover(doc, task):
         meta={
             "任务名称": task.get("task_name") or "—",
             "所属区域": task.get("region_path") or "未分配",
-            "生成时间": _fmt_dt(datetime.now()),
+            "生成时间": _fmt_dt(datetime.now(timezone.utc)),
         },
     )
 
@@ -195,12 +195,21 @@ def _section_nest_list(doc, nests):
 
 
 # —— 小工具 ————————————————————————————————————————————————
+# 中国不用夏令时，固定 +8，不依赖容器里是否装了时区数据
+BEIJING = timezone(timedelta(hours=8))
+
+
 def _fmt_dt(value):
-    """datetime -> 'YYYY-MM-DD HH:MM';空值 -> '—'。"""
+    """datetime -> 北京时间 'YYYY-MM-DD HH:MM';空值 -> '—'。
+
+    数据库里的创建、完成时间是不带时区的 UTC 时间，按 UTC 换算。
+    """
     if not value:
         return "—"
     if isinstance(value, datetime):
-        return value.strftime("%Y-%m-%d %H:%M")
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.astimezone(BEIJING).strftime("%Y-%m-%d %H:%M")
     return str(value)
 
 
