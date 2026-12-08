@@ -100,6 +100,28 @@ def test_dji_mavic_3_pro_l2d20c():
     assert source == "make_model"
 
 
+@pytest.mark.parametrize(
+    "model, expected",
+    [
+        ("L2D-20c", 17.3),  # Mavic 3 Pro 实拍照片的 Make/Model
+        ("L1D-20c", 13.2),  # Mavic 2 Pro
+    ],
+)
+def test_dji_hasselblad_camera_make(model, expected):
+    """带哈苏相机的 DJI 机型，照片里 Make 写的是 Hasselblad"""
+    exif = {"Make": "Hasselblad", "Model": model}
+    width, source = resolve_sensor_width(exif, image_width=5280)
+    assert width == pytest.approx(expected)
+    assert source == "make_model"
+
+
+def test_hasselblad_non_dji_model_stays_unknown():
+    """哈苏自家相机不在表里，不能被 DJI 的条目误配"""
+    width, source = resolve_sensor_width({"Make": "Hasselblad", "Model": "X2D 100C"}, image_width=4000)
+    assert width is None
+    assert source == "unknown"
+
+
 def test_dji_mavic_3_full_name_match():
     """Model 字段直接写 'Mavic 3 Pro' 也得命中 17.3"""
     exif = {"Make": "DJI", "Model": "Mavic 3 Pro"}
