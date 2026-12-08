@@ -5,6 +5,7 @@ import { taskApi } from '../../services/api';
 import type { Task } from '../../types/task';
 import { getStatusTag } from './taskUtils';
 import UploadProgress from './UploadProgress';
+import UploadLeaveGuard from './UploadLeaveGuard';
 import { trackUpload } from '../../utils/uploadGuard';
 
 interface Props {
@@ -61,6 +62,7 @@ const UploadMoreTab: React.FC<Props> = ({ task, onUploaded }) => {
 
   return (
     <Card title="追加上传">
+      <UploadLeaveGuard uploading={uploading} />
       <Space direction="vertical" size={16} style={{ width: '100%' }}>
         <Alert
           type={isTaskBusy ? 'warning' : 'info'}

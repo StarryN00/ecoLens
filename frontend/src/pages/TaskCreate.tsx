@@ -5,19 +5,19 @@ import {
   InputNumber,
   Button,
   Cascader,
-  Modal,
   Popconfirm,
   Upload,
   Result,
   Steps,
 } from 'antd';
-import { useBlocker, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import Icon from '../components/Icon';
 import Notice from '../components/Notice';
 import { regionApi, taskApi } from '../services/api';
 import { errorText } from '../utils/errorText';
 import { trackUpload } from '../utils/uploadGuard';
 import UploadProgress from '../components/task/UploadProgress';
+import UploadLeaveGuard from '../components/task/UploadLeaveGuard';
 
 // 和后端 upload_service.py 的限制一致。超过时后端会整批拒绝，所以先在页面上说明。
 const MAX_FILES = 200;
@@ -89,14 +89,6 @@ const TaskCreate: React.FC = () => {
   const attemptRef = useRef(0);
   const navigate = useNavigate();
 
-  const blocker = useBlocker(
-    ({ currentLocation, nextLocation }) =>
-      uploading && currentLocation.pathname !== nextLocation.pathname,
-  );
-  // 提醒还开着时上传已经结束，就不用再拦了
-  useEffect(() => {
-    if (blocker.state === 'blocked' && !uploading) blocker.reset();
-  }, [blocker, uploading]);
 
   useEffect(() => {
     let cancelled = false;
@@ -411,16 +403,7 @@ const TaskCreate: React.FC = () => {
           {renderStepContent()}
         </div>
       </section>
-      <Modal
-        title="照片还在上传，确定离开吗？"
-        open={blocker.state === 'blocked'}
-        okText="离开"
-        cancelText="留在这里"
-        onOk={() => blocker.proceed?.()}
-        onCancel={() => blocker.reset?.()}
-      >
-        离开后，上传会在后台继续，但看不到进度；如果失败，需要在任务里重新选择照片。刷新或关闭浏览器会中断上传。
-      </Modal>
+      <UploadLeaveGuard uploading={uploading} />
     </div>
   );
 };

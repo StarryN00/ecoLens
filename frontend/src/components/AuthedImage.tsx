@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Image as AntImage, Skeleton, Spin, type ImageProps } from 'antd';
 import Icon from './Icon';
 import { fetchAuthedImageUrl } from '../services/api';
-import { loadImageBlob } from '../utils/imageCache';
+import { forgetImage, loadImageBlob } from '../utils/imageCache';
 
 /**
  * 一个会自动带 Bearer token 取图的 antd <Image> 包装。
@@ -224,6 +224,8 @@ const AuthedImage: React.FC<AuthedImageProps> = ({
       // 放在 rest 之后强制覆盖：罕见情况下 blob URL 拿到了但浏览器渲染
       // 失败（损坏的 JPEG 等），走我们自己的 errored 分支显示重试 UI
       onError={() => {
+        // 下载到的数据打不开，重试时要重新下载
+        forgetImage(path);
         setErrored(true);
       }}
     />
