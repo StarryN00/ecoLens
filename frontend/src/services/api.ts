@@ -234,6 +234,10 @@ export const taskApi = {
  * 调用方必须负责在组件卸载/URL 更新时调用 URL.revokeObjectURL 释放内存。
  */
 export async function fetchAuthedImageUrl(path: string): Promise<string> {
+  return URL.createObjectURL(await fetchAuthedImageBlob(path));
+}
+
+export async function fetchAuthedImageBlob(path: string): Promise<Blob> {
   const token = localStorage.getItem('token');
   const headers: Record<string, string> = {};
   if (token) {
@@ -251,8 +255,7 @@ export async function fetchAuthedImageUrl(path: string): Promise<string> {
   if (!res.ok) {
     throw new Error(`Image fetch failed: ${res.status}`);
   }
-  const blob = await res.blob();
-  return URL.createObjectURL(blob);
+  return res.blob();
 }
 
 /**

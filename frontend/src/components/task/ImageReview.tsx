@@ -5,8 +5,10 @@ import { fetchAuthedImageUrl } from '../../services/api';
 import AuthedImage from '../AuthedImage';
 import Icon from '../Icon';
 import { formatDateTime, getSeverityTag, SEVERITY_TEXT } from './taskUtils';
+import { loadImageBlob, preloadImage } from '../../utils/imageCache';
 
 const PAGE_SIZE = 24;
+const STAGE_WIDTH = 1920;
 const SEVERITY_ORDER: Record<string, number> = { severe: 0, medium: 1, light: 2 };
 
 type Filter = 'hit' | 'severe' | 'medium' | 'light' | 'clear' | 'pending' | 'all';
@@ -91,6 +93,31 @@ const ImageReview: React.FC<{ images: TaskImage[]; extra?: React.ReactNode }> = 
   const hasNest = !!current?.detection?.has_nest;
   const base = current && `/api/v1/images/${current.id}`;
   const imagePath = hasNest && mode === 'annotated' ? `${base}/annotated` : base;
+  // 大图宽 1920 足够看清，比 2560 少下载约四成
+  const stagePath = (image: TaskImage) =>
+    `/api/v1/images/${image.id}${image.detection?.has_nest && mode === 'annotated' ? '/annotated' : ''}?max_width=${STAGE_WIDTH}`;
+  const smallPath = (image: TaskImage) => `/api/v1/images/${image.id}/thumbnail`;
+
+  // 看当前这张时，顺便把前后两张下载好，翻页时不用再等
+  const prevImage = list[index - 1];
+  const nextImage = list[index + 1];
+  useEffect(() => {
+    if (!current) return;
+    let cancelled = false;
+    // 等当前这张下载完再预取，避免抢当前这张的网速
+    loadImageBlob(stagePath(current))
+      .then(() => {
+        if (cancelled) return;
+        if (nextImage) preloadImage(stagePath(nextImage));
+        if (prevImage) preloadImage(stagePath(prevImage));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+    // stagePath 只依赖 mode
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current?.id, nextImage?.id, prevImage?.id, mode]);
 
   return (
     <div className="review">
@@ -184,7 +211,8 @@ const ImageReview: React.FC<{ images: TaskImage[]; extra?: React.ReactNode }> = 
             <div className="review-stage">
               <AuthedImage
                 key={imagePath}
-                path={`${imagePath}?max_width=2560`}
+                path={stagePath(current)}
+                placeholderPath={smallPath(current)}
                 originalPath={`${imagePath}?max_width=0`}
                 alt={`${current.filename}${hasNest && mode === 'annotated' ? '，已标出疑似虫巢' : ''}`}
               />

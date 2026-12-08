@@ -179,6 +179,10 @@ button.brand-mark, .icon-button, .user-menu-trigger, .review-thumb { font: inher
 .review-stage .ant-image-img { width: 100%; height: 100%; object-fit: contain; }
 .review-stage [aria-label='加载中'] { border: 0 !important; background: none !important; }
 .review-stage .ant-skeleton { width: 100%; height: 100%; opacity: .16; }
+.image-placeholder { position: relative; display: block; overflow: hidden; }
+.image-placeholder img { width: 100%; height: 100%; object-fit: contain; filter: blur(2px); }
+.image-placeholder-tag { position: absolute; left: 50%; bottom: 12px; display: inline-flex; gap: 8px; align-items: center; padding: 4px 12px; border-radius: 999px; color: #fff; font-size: 12px; background: rgb(0 0 0 / .55); transform: translateX(-50%); }
+.image-placeholder-tag .ant-spin-dot-item { background: #fff; }
 .review-meta { display: grid; grid-template-columns: repeat(4, minmax(0, auto)); gap: 12px 20px; }
 .review-meta dt { color: var(--muted); font-size: 12px; }
 .review-meta dd { font-size: 13px; }
