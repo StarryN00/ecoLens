@@ -10,7 +10,6 @@ import {
   Upload,
   Result,
   Steps,
-  Progress,
 } from 'antd';
 import { useBlocker, useNavigate } from 'react-router-dom';
 import Icon from '../components/Icon';
@@ -18,6 +17,7 @@ import Notice from '../components/Notice';
 import { regionApi, taskApi } from '../services/api';
 import { errorText } from '../utils/errorText';
 import { trackUpload } from '../utils/uploadGuard';
+import UploadProgress from '../components/task/UploadProgress';
 
 // 和后端 upload_service.py 的限制一致。超过时后端会整批拒绝，所以先在页面上说明。
 const MAX_FILES = 200;
@@ -341,18 +341,7 @@ const TaskCreate: React.FC = () => {
               </Upload.Dragger>
             </div>
 
-            {uploading && (
-              <div aria-live="polite">
-                <Progress percent={uploadProgress ?? 0} status="active" aria-label="上传进度" />
-                <span className="muted">
-                  {uploadProgress === null || uploadProgress === 0
-                    ? '正在连接服务器，请不要刷新或关闭页面'
-                    : uploadProgress < 100
-                      ? '正在上传，请不要刷新或关闭页面'
-                      : '照片已传完，正在等待服务器确认，请不要刷新或关闭页面'}
-                </span>
-              </div>
-            )}
+            {uploading && <UploadProgress percent={uploadProgress} />}
 
             <div className="upload-actions">
               <Button

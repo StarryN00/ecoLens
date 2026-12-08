@@ -201,6 +201,9 @@ button.brand-mark, .icon-button, .user-menu-trigger, .review-thumb { font: inher
 .upload-files .ant-upload-wrapper .ant-upload-drag { height: auto; background: var(--subtle); }
 .upload-files .ant-upload-list { max-height: 280px; margin-top: 8px; overflow-y: auto; }
 .upload-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.upload-progress { display: flex; gap: 16px; align-items: center; padding: 16px; border-radius: var(--r-lg); background: var(--subtle); }
+.upload-progress-body { display: grid; flex: 1; gap: 4px; min-width: 0; }
+.upload-progress-body .ant-progress { margin: 0; }
 
 /* 用户和区域 */
 .admin-table { overflow: hidden; }
