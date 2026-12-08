@@ -22,6 +22,7 @@ from celery.signals import worker_process_init
 from sqlalchemy import select
 
 from app.core.celery_app import celery_app
+from app.core.config import get_settings
 from app.core.database import SyncSessionLocal
 from app.models import (
     Image,
@@ -30,7 +31,9 @@ from app.models import (
     RawNestDetection,
 )
 from app.services.nest_detector import NestDetector
+from app.services.object_storage import ObjectStorage
 from app.services.tree_classifier import TreeClassifier
+from app.services.upload_service import UploadService, create_thumbnail
 from app.utils.geo_utils import pixel_to_gps
 
 logger = logging.getLogger(__name__)
@@ -79,6 +82,28 @@ def _get_tree_classifier() -> TreeClassifier:
     if _tree_classifier is None:
         _tree_classifier = TreeClassifier()
     return _tree_classifier
+
+
+def _update_location_from_exif(image: Image, exif_data: Dict[str, Any]) -> None:
+    """用照片里的 EXIF 更新位置；照片没有完整经纬度时，保留库里已有的位置。
+
+    经纬度、高度、焦距和传感器宽度要么一起更新，要么一起保留：反算虫巢
+    坐标要同时用到它们，新旧混用会算出错误的位置。
+    """
+    photo_has_position = (
+        exif_data.get("latitude") is not None
+        and exif_data.get("longitude") is not None
+    )
+    saved_has_position = image.latitude is not None and image.longitude is not None
+    if saved_has_position and not photo_has_position:
+        return
+
+    image.latitude = exif_data.get("latitude")
+    image.longitude = exif_data.get("longitude")
+    image.altitude = exif_data.get("altitude")
+    image.focal_length = exif_data.get("focal_length")
+    image.sensor_width = exif_data.get("sensor_width")
+    image.has_gps = exif_data.get("has_gps", False)
 
 
 # ---- 内部工具：把 detections 反算 GPS（不再走 GeoService 的 async 版） ----
@@ -175,15 +200,36 @@ def process_image_sync(task_id: str, image_id: str) -> Dict[str, Any]:
                 logger.error(f"图片不存在: image_id={image_id}")
                 return {"status": "skipped", "reason": "image_not_found"}
 
+            storage = ObjectStorage()
+            image_path = storage.local_image_path(
+                str(image.id), image.filename, image.storage_path
+            )
+
+            # COS 直传只负责把原图安全落到对象存储；图像真实性校验、EXIF 和
+            # 缩略图都留在 worker，避免阻塞上传确认接口。
+            upload_service = UploadService(None)
+            if not upload_service._verify_real_image(image_path):
+                raise ValueError("COS 对象不是合法图片")
+            exif_data = upload_service._parse_exif(image_path)
+            _update_location_from_exif(image, exif_data)
+            image.capture_time = exif_data.get("capture_time")
+            image.image_width = exif_data.get("width")
+            image.image_height = exif_data.get("height")
+            thumbnail_path = f"{get_settings().THUMBNAIL_DIR}/{image.id}.jpg"
+            create_thumbnail(image_path, thumbnail_path)
+            # 开启 COS 时缩略图也存一份到 COS，本地缓存丢了还能取回。
+            if storage.enabled:
+                storage.upload_thumbnail(thumbnail_path, str(image.id))
+
             nest_detector = _get_nest_detector()
-            detections = nest_detector.detect(image.storage_path)
+            detections = nest_detector.detect(image_path)
             logger.info(
                 f"虫巢检测结果: image_id={image_id}, detections={len(detections)}"
             )
 
             tree_classifier = _get_tree_classifier()
             has_camphor, camphor_ratio, _seg_mask = tree_classifier.classify(
-                image.storage_path
+                image_path
             )
             logger.info(
                 f"树种识别结果: image_id={image_id}, has_camphor={has_camphor}, "

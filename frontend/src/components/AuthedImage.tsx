@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Image as AntImage, Skeleton, type ImageProps } from 'antd';
 import { ReloadOutlined, FileImageOutlined } from '@ant-design/icons';
 import { fetchAuthedImageUrl } from '../services/api';
@@ -27,7 +27,7 @@ interface AuthedImageProps extends Omit<ImageProps, 'src' | 'preview'> {
   previewPath?: string;
   // 透传给 antd Image 的 preview 配置（src 由本组件管理，不要在外面传）
   previewExtra?: Omit<NonNullable<ImageProps['preview']>, 'src'>;
-  // T3 图片压缩：默认 path / previewPath 拿到的都是后端压缩版（1920px）。
+  // previewPath 在用户打开预览时才按需取回，避免列表加载时预取多张大图。
   // 传 originalPath（通常是 `...?max_width=0`）后，组件在图片右下角叠一个
   // "原图" 按钮，点击带 token 取未压缩原图并在新标签打开。
   originalPath?: string;
@@ -48,6 +48,7 @@ const AuthedImage: React.FC<AuthedImageProps> = ({
   const [errored, setErrored] = useState(false);
   // 重试触发器：递增即重跑 effect
   const [retryToken, setRetryToken] = useState(0);
+  const previewUrlRef = useRef<string | null>(null);
   // "查看原图" 进行中标志，防止重复点击
   const [openingOriginal, setOpeningOriginal] = useState(false);
 
@@ -68,19 +69,34 @@ const AuthedImage: React.FC<AuthedImageProps> = ({
     }
   };
 
+  const loadPreview = async () => {
+    if (!previewPath || previewPath === path || previewSrc) return;
+    try {
+      const url = await fetchAuthedImageUrl(previewPath);
+      if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = url;
+      setPreviewSrc(url);
+    } catch {
+      // 高清预览失败时保留缩略图预览，列表主图不受影响。
+    }
+  };
+
   useEffect(() => {
     // 每个 effect 闭包持有独立的 cancelled / mainUrl / previewUrl，
     // React 18 StrictMode dev 下双调用安全：
     //   首次 effect 的 fetch 即使在 cleanup 后才 resolve，也会因为自己的
     //   cancelled=true 走 revoke 分支，不会污染第二次 effect 的状态。
     let mainUrl: string | null = null;
-    let previewUrl: string | null = null;
     let cancelled = false;
 
     setErrored(false);
     setLoading(true);
     setSrc(undefined);
     setPreviewSrc(undefined);
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
+    }
 
     (async () => {
       try {
@@ -93,19 +109,6 @@ const AuthedImage: React.FC<AuthedImageProps> = ({
         setSrc(url);
         setLoading(false);
 
-        if (previewPath && previewPath !== path) {
-          try {
-            const pUrl = await fetchAuthedImageUrl(previewPath);
-            if (cancelled) {
-              URL.revokeObjectURL(pUrl);
-            } else {
-              previewUrl = pUrl;
-              setPreviewSrc(pUrl);
-            }
-          } catch {
-            // 预览失败不影响主图展示
-          }
-        }
       } catch {
         if (!cancelled) {
           setErrored(true);
@@ -117,7 +120,10 @@ const AuthedImage: React.FC<AuthedImageProps> = ({
     return () => {
       cancelled = true;
       if (mainUrl) URL.revokeObjectURL(mainUrl);
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      if (previewUrlRef.current) {
+        URL.revokeObjectURL(previewUrlRef.current);
+        previewUrlRef.current = null;
+      }
     };
   }, [path, previewPath, retryToken]);
 
@@ -169,11 +175,19 @@ const AuthedImage: React.FC<AuthedImageProps> = ({
   }
 
   // 正常态：src 一定有值
-  const previewConfig = previewSrc
-    ? { ...(previewExtra || {}), src: previewSrc }
-    : src
-      ? { ...(previewExtra || {}), src }
-      : false;
+  const previewConfig = src
+    ? {
+        ...(previewExtra || {}),
+        src: previewSrc || src,
+        onVisibleChange: (visible: boolean, prevVisible: boolean) => {
+          const onVisibleChange = (previewExtra as any)?.onVisibleChange as
+            | ((nextVisible: boolean, previousVisible: boolean) => void)
+            | undefined;
+          onVisibleChange?.(visible, prevVisible);
+          if (visible) void loadPreview();
+        },
+      }
+    : false;
 
   const image = (
     <AntImage

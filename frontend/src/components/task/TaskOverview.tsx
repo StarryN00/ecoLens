@@ -15,6 +15,11 @@ const { Text } = Typography;
 
 const TaskOverview: React.FC<Props> = ({ task, results, nests, loading }) => {
   const isActive = task.status === 'processing' || task.status === 'uploading';
+  const usesImageRiskSummary =
+    (results?.location_stats.unlocated_candidates ?? 0) > 0;
+  const riskStats = usesImageRiskSummary
+    ? results?.image_risk_stats
+    : results?.nest_stats;
 
   return (
     <div className="eco-page">
@@ -83,10 +88,17 @@ const TaskOverview: React.FC<Props> = ({ task, results, nests, loading }) => {
             </Col>
             <Col span={8}>
               <Statistic
-                title="疑似虫巢点"
-                value={results.nest_stats.total_unique}
-                valueStyle={{ color: results.nest_stats.severe > 0 ? '#cf1322' : undefined }}
+                title={usesImageRiskSummary ? '疑似虫巢图片' : '疑似虫巢点'}
+                value={
+                  usesImageRiskSummary
+                    ? results.image_stats.with_nests
+                    : results.nest_stats.total_unique
+                }
+                valueStyle={{ color: (riskStats?.severe ?? 0) > 0 ? '#cf1322' : undefined }}
               />
+              {usesImageRiskSummary && (
+                <Text type="secondary">部分候选框未能定位，不能参与跨图去重；已定位点位仍可在地图中查看</Text>
+              )}
             </Col>
           </Row>
         )}
@@ -95,17 +107,17 @@ const TaskOverview: React.FC<Props> = ({ task, results, nests, loading }) => {
           <Row gutter={16} style={{ marginTop: 16 }}>
             <Col span={8}>
               <Card size="small" style={{ background: '#fff1f0', borderColor: '#ffa39e' }}>
-                <Statistic title="重度" value={results.nest_stats.severe} valueStyle={{ color: '#cf1322' }} />
+                <Statistic title={usesImageRiskSummary ? '重度图片' : '重度'} value={riskStats?.severe ?? 0} valueStyle={{ color: '#cf1322' }} />
               </Card>
             </Col>
             <Col span={8}>
               <Card size="small" style={{ background: '#fff7e6', borderColor: '#ffd591' }}>
-                <Statistic title="中度" value={results.nest_stats.medium} valueStyle={{ color: '#fa8c16' }} />
+                <Statistic title={usesImageRiskSummary ? '中度图片' : '中度'} value={riskStats?.medium ?? 0} valueStyle={{ color: '#fa8c16' }} />
               </Card>
             </Col>
             <Col span={8}>
               <Card size="small" style={{ background: '#f6ffed', borderColor: '#b7eb8f' }}>
-                <Statistic title="轻度" value={results.nest_stats.light} valueStyle={{ color: '#52c41a' }} />
+                <Statistic title={usesImageRiskSummary ? '轻度图片' : '轻度'} value={riskStats?.light ?? 0} valueStyle={{ color: '#52c41a' }} />
               </Card>
             </Col>
           </Row>

@@ -65,6 +65,10 @@ KNOWN_CAMERA_SENSORS = [
 ]
 
 
+# 带哈苏相机的 DJI 机型（Mavic 2 Pro、Mavic 3 系列）在照片里写的厂商是 Hasselblad
+MAKE_ALIASES = {"dji": ("dji", "hasselblad")}
+
+
 def _resolve_from_focal_plane(exif_data: dict, image_width: Optional[int]) -> Optional[float]:
     """从 FocalPlaneXResolution + FocalPlaneResolutionUnit 反算物理宽度。
 
@@ -113,7 +117,7 @@ def _resolve_from_make_model(exif_data: dict) -> Tuple[Optional[float], Optional
         return None, None
 
     for make_kw, model_kws, width, friendly in KNOWN_CAMERA_SENSORS:
-        if make_kw not in make_lc:
+        if not any(name in make_lc for name in MAKE_ALIASES.get(make_kw, (make_kw,))):
             continue
         for mkw in model_kws:
             if mkw in model_lc:

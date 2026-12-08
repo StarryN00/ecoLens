@@ -10,6 +10,7 @@ import {
   message,
   Steps,
   Alert,
+  Progress,
 } from 'antd';
 import { UploadOutlined, CheckCircleOutlined, ArrowLeftOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
@@ -47,6 +48,7 @@ const TaskCreate: React.FC = () => {
   const [taskId, setTaskId] = useState<string | null>(null);
   const [fileList, setFileList] = useState<any[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(0);
   const [regionOptions, setRegionOptions] = useState<CascaderOption[]>([]);
   const [regionLoaded, setRegionLoaded] = useState(false);
   const navigate = useNavigate();
@@ -97,17 +99,14 @@ const TaskCreate: React.FC = () => {
     }
 
     setUploading(true);
+    setUploadProgress(0);
     try {
-      const formData = new FormData();
-      fileList.forEach((file) => {
-        formData.append('files', file.originFileObj || file);
-      });
-
-      await taskApi.uploadImages(taskId, formData);
+      const files = fileList.map((file) => file.originFileObj || file) as File[];
+      await taskApi.uploadImagesDirectlyToCos(taskId, files, setUploadProgress);
       message.success('图片上传成功');
       setCurrentStep(2);
-    } catch (error) {
-      message.error('上传失败');
+    } catch (error: any) {
+      message.error(error?.message || '上传失败');
     } finally {
       setUploading(false);
     }
@@ -127,6 +126,7 @@ const TaskCreate: React.FC = () => {
     fileList,
     multiple: true,
     accept: '.jpg,.jpeg,.png',
+    disabled: uploading,
   };
 
   const renderStepContent = () => {
@@ -208,9 +208,41 @@ const TaskCreate: React.FC = () => {
         return (
           <div>
             <Upload {...uploadProps}>
-              <Button icon={<UploadOutlined />}>选择图片</Button>
+              <Button icon={<UploadOutlined />} disabled={uploading}>
+                选择图片
+              </Button>
             </Upload>
             <p style={{ marginTop: 16 }}>已选择 {fileList.length} 张图片</p>
+            {fileList.length > 0 && !uploading && (
+              <Alert
+                type="info"
+                showIcon
+                message={`已选 ${fileList.length} 张图片，点击下方“开始上传”后才会传输到服务器`}
+              />
+            )}
+            {uploading && (
+              <div style={{ maxWidth: 520, marginTop: 20 }} aria-live="polite">
+                <Progress
+                  percent={uploadProgress ?? 0}
+                  status="active"
+                  format={(percent) => `${percent ?? 0}%`}
+                />
+                <Alert
+                  type="info"
+                  showIcon
+                  style={{ marginTop: 12 }}
+                  message={
+                    uploadProgress === null
+                      ? '正在建立上传连接，等待浏览器开始传输，请勿刷新或关闭页面'
+                      : uploadProgress === 0
+                      ? '正在建立上传连接，请勿刷新或关闭页面'
+                      : uploadProgress < 100
+                      ? `正在上传图片（${uploadProgress}%），请勿刷新或关闭页面`
+                      : '图片已传输完成，正在确认并启动检测，请勿刷新页面'
+                  }
+                />
+              </div>
+            )}
             <Button
               type="primary"
               onClick={handleUpload}
@@ -218,7 +250,7 @@ const TaskCreate: React.FC = () => {
               disabled={fileList.length === 0}
               style={{ marginTop: 16 }}
             >
-              开始上传
+              {uploading ? '正在上传，请勿刷新' : `开始上传 ${fileList.length} 张图片`}
             </Button>
           </div>
         );

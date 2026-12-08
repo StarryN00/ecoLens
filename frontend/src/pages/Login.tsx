@@ -31,7 +31,7 @@ const Login: React.FC = () => {
   return (
     <div className="auth-page">
       <section className="auth-visual">
-        <div className="auth-title">樟巢螟智能检测系统</div>
+        <div className="auth-title">樟巢螟智能监测系统</div>
         <div className="auth-copy">
           面向林业巡检的无人机影像识别工作台，统一管理任务、区域、虫巢风险与检测报告。
         </div>

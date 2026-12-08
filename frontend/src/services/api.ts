@@ -18,6 +18,14 @@ type DataApi = {
   delete<T = any>(url: string, config?: any): Promise<T>;
 };
 
+type DirectUploadTarget = {
+  id: string;
+  filename: string;
+  content_type: string;
+  size: number;
+  url: string;
+};
+
 // 请求拦截器：自动附加 Bearer token
 api.interceptors.request.use(
   (config) => {
@@ -76,30 +84,132 @@ export const taskApi = {
   getTask: (id: string) => request.get(`/api/v1/tasks/${id}`),
   createTask: (data: any) => request.post('/api/v1/tasks', data),
   deleteTask: (id: string) => request.delete(`/api/v1/tasks/${id}`),
-  uploadImages: (taskId: string, formData: FormData) => {
-    // 使用 fetch 代替 axios，避免默认 headers 干扰 multipart 上传
-    // 手动附加 Authorization
+  uploadImages: (
+    taskId: string,
+    formData: FormData,
+    onProgress?: (percent: number | null) => void,
+  ) => {
     const token = localStorage.getItem('token');
-    const headers: Record<string, string> = {};
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
+    onProgress?.(null);
+
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `${API_BASE_URL}/api/v1/tasks/${taskId}/images`);
+      xhr.timeout = 10 * 60 * 1000;
+      if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+
+      xhr.upload.onprogress = (event) => {
+        onProgress?.(
+          event.lengthComputable
+            ? Math.min(100, Math.round((event.loaded / event.total) * 100))
+            : null,
+        );
+      };
+      xhr.onload = () => {
+        const payload = (() => {
+          try {
+            return xhr.responseText ? JSON.parse(xhr.responseText) : null;
+          } catch {
+            return null;
+          }
+        })();
+        if (xhr.status === 401) {
+          localStorage.removeItem('token');
+          window.location.href = '/login';
+          reject(new Error('未授权'));
+          return;
+        }
+        if (xhr.status < 200 || xhr.status >= 300) {
+          reject(
+            new Error(
+              typeof payload?.detail === 'string'
+                ? payload.detail
+                : `HTTP ${xhr.status || '上传失败'}`,
+            ),
+          );
+          return;
+        }
+        onProgress?.(100);
+        resolve(payload);
+      };
+      xhr.onerror = () => reject(new Error('网络连接失败，图片尚未上传，请检查网络后重试'));
+      xhr.ontimeout = () => reject(new Error('上传超过 10 分钟仍未完成，请检查网络后重试'));
+      xhr.onabort = () => reject(new Error('上传已取消'));
+      xhr.send(formData);
+    });
+  },
+  uploadImagesDirectlyToCos: async (
+    taskId: string,
+    files: File[],
+    onProgress?: (percent: number | null) => void,
+  ) => {
+    onProgress?.(null);
+    const prepared = await request.post<{
+      uploads: DirectUploadTarget[];
+    }>(`/api/v1/tasks/${taskId}/images/direct-upload`, {
+      images: files.map((file) => ({
+        filename: file.name,
+        content_type: file.type,
+        size: file.size,
+      })),
+    });
+
+    const uploads = prepared.uploads;
+    if (uploads.length !== files.length) {
+      throw new Error('服务器返回的上传地址数量异常');
     }
-    return fetch(`${API_BASE_URL}/api/v1/tasks/${taskId}/images`, {
-      method: 'POST',
-      body: formData,
-      headers,
-    }).then(async res => {
-      if (res.status === 401) {
-        localStorage.removeItem('token');
-        window.location.href = '/login';
-        throw new Error('未授权');
+
+    const uploadedBytes = new Array(files.length).fill(0);
+    const totalBytes = files.reduce((total, file) => total + file.size, 0);
+    const reportProgress = () => {
+      const transferred = uploadedBytes.reduce((total, size) => total + size, 0);
+      onProgress?.(
+        totalBytes > 0 ? Math.min(99, Math.round((transferred / totalBytes) * 100)) : 0,
+      );
+    };
+
+    const uploadOne = (target: DirectUploadTarget, file: File, index: number) =>
+      new Promise<void>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('PUT', target.url);
+        xhr.setRequestHeader('Content-Type', target.content_type);
+        xhr.setRequestHeader('x-cos-acl', 'private');
+        xhr.timeout = 10 * 60 * 1000;
+        xhr.upload.onprogress = (event) => {
+          uploadedBytes[index] = event.lengthComputable ? event.loaded : 0;
+          reportProgress();
+        };
+        xhr.onload = () => {
+          if (xhr.status >= 200 && xhr.status < 300) {
+            uploadedBytes[index] = file.size;
+            reportProgress();
+            resolve();
+          } else {
+            reject(new Error(`COS 上传失败：HTTP ${xhr.status || '未知错误'}`));
+          }
+        };
+        xhr.onerror = () => reject(new Error('COS 上传网络连接失败'));
+        xhr.ontimeout = () => reject(new Error('COS 上传超过 10 分钟仍未完成'));
+        xhr.send(file);
+      });
+
+    let nextIndex = 0;
+    const worker = async () => {
+      while (nextIndex < files.length) {
+        const index = nextIndex++;
+        await uploadOne(uploads[index], files[index], index);
       }
-      if (!res.ok) {
-        const payload = await res.json().catch(() => null);
-        const detail = payload?.detail;
-        throw new Error(typeof detail === 'string' ? detail : `HTTP ${res.status}`);
-      }
-      return res.json();
+    };
+    await Promise.all(Array.from({ length: Math.min(3, files.length) }, worker));
+
+    onProgress?.(100);
+    return request.post(`/api/v1/tasks/${taskId}/images/direct-upload/complete`, {
+      images: uploads.map(({ id, filename, content_type, size }) => ({
+        id,
+        filename,
+        content_type,
+        size,
+      })),
     });
   },
   // 新增API

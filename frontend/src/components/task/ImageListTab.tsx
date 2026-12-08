@@ -49,7 +49,7 @@ const ImageListTab: React.FC<Props> = ({ images, task, loading }) => {
       render: (_: any, record: TaskImage) => (
         <AuthedImage
           path={`/api/v1/images/${record.id}/thumbnail`}
-          previewPath={`/api/v1/images/${record.id}`}
+          previewPath={`/api/v1/images/${record.id}?max_width=2560`}
           originalPath={`/api/v1/images/${record.id}?max_width=0`}
           alt={record.filename}
           style={{
@@ -116,7 +116,8 @@ const ImageListTab: React.FC<Props> = ({ images, task, loading }) => {
         if (!record.detection?.has_nest) return '-';
         return (
           <AuthedImage
-            path={`/api/v1/images/${record.id}/annotated`}
+            path={`/api/v1/images/${record.id}/annotated?max_width=320`}
+            previewPath={`/api/v1/images/${record.id}/annotated?max_width=2560`}
             originalPath={`/api/v1/images/${record.id}/annotated?max_width=0`}
             alt="检测结果"
             style={{ width: 80, height: 60, objectFit: 'cover', cursor: 'pointer' }}

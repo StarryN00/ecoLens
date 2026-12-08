@@ -16,6 +16,9 @@ import os
 
 from PIL import Image as PILImage
 
+from app.core.database import SyncSessionLocal
+from app.models import Image, ImageDetection, RawNestDetection
+
 
 def _make_jpeg(color="red", size=(120, 120)):
     """生成一张内存里的合法小 JPEG，供上传测试用。"""
@@ -171,6 +174,136 @@ class TestImageAPI:
         assert body["uploaded"] == 1
         assert len(body["images"]) == 1
 
+    def test_direct_cos_upload_is_signed_then_confirmed(
+        self, client, auth_headers, town_region_id, monkeypatch
+    ):
+        """直传流程不会经过 multipart：签发 URL 后只接受预期 COS 对象。"""
+        task = _create_task(
+            client, auth_headers, town_region_id, task_name="COS直传测试"
+        )
+
+        class FakeStorage:
+            enabled = True
+
+            @staticmethod
+            def original_key(task_id, image_id, filename):
+                return f"ecolens/originals/{task_id}/{image_id}_{filename}"
+
+            @staticmethod
+            def presigned_upload_url(key, expires_in):
+                assert key.startswith("ecolens/originals/")
+                assert expires_in == 900
+                return "https://cos.example.test/signed-put"
+
+            @staticmethod
+            def head_original(task_id, image_id, filename):
+                return {"Content-Length": "123"}
+
+            @staticmethod
+            def remote_path(key):
+                return f"cos://example-123/{key}"
+
+        monkeypatch.setattr("app.api.images.ObjectStorage", FakeStorage)
+        monkeypatch.setattr(
+            "app.tasks.inference_tasks.trigger_task_processing.delay",
+            lambda *_args, **_kwargs: None,
+        )
+
+        signed = client.post(
+            f"/api/v1/tasks/{task['id']}/images/direct-upload",
+            json={
+                "images": [
+                    {
+                        "filename": "direct.jpg",
+                        "content_type": "image/jpeg",
+                        "size": 123,
+                    }
+                ]
+            },
+            headers=auth_headers,
+        )
+        assert signed.status_code == 200, signed.text
+        target = signed.json()["uploads"][0]
+        assert target["url"] == "https://cos.example.test/signed-put"
+        assert "SECRET" not in str(target).upper()
+
+        completed = client.post(
+            f"/api/v1/tasks/{task['id']}/images/direct-upload/complete",
+            json={
+                "images": [
+                    {
+                        "id": target["id"],
+                        "filename": target["filename"],
+                        "content_type": target["content_type"],
+                        "size": target["size"],
+                    }
+                ]
+            },
+            headers=auth_headers,
+        )
+        assert completed.status_code == 200, completed.text
+        assert completed.json()["uploaded"] == 1
+
+        listed = client.get(
+            f"/api/v1/tasks/{task['id']}/images", headers=auth_headers
+        )
+        assert listed.status_code == 200
+        assert any(item["filename"] == "direct.jpg" for item in listed.json()["items"])
+
+    def test_direct_cos_completion_rejects_wrong_object_size(
+        self, client, auth_headers, town_region_id, monkeypatch
+    ):
+        task = _create_task(
+            client, auth_headers, town_region_id, task_name="COS校验测试"
+        )
+
+        class FakeStorage:
+            enabled = True
+
+            @staticmethod
+            def original_key(task_id, image_id, filename):
+                return f"ecolens/originals/{task_id}/{image_id}_{filename}"
+
+            @staticmethod
+            def presigned_upload_url(*_args):
+                return "https://cos.example.test/signed-put"
+
+            @staticmethod
+            def head_original(*_args):
+                return {"Content-Length": "122"}
+
+        monkeypatch.setattr("app.api.images.ObjectStorage", FakeStorage)
+        signed = client.post(
+            f"/api/v1/tasks/{task['id']}/images/direct-upload",
+            json={
+                "images": [
+                    {
+                        "filename": "wrong.jpg",
+                        "content_type": "image/jpeg",
+                        "size": 123,
+                    }
+                ]
+            },
+            headers=auth_headers,
+        )
+        target = signed.json()["uploads"][0]
+        completed = client.post(
+            f"/api/v1/tasks/{task['id']}/images/direct-upload/complete",
+            json={
+                "images": [
+                    {
+                        "id": target["id"],
+                        "filename": target["filename"],
+                        "content_type": target["content_type"],
+                        "size": target["size"],
+                    }
+                ]
+            },
+            headers=auth_headers,
+        )
+        assert completed.status_code == 400
+        assert "大小校验失败" in completed.json()["detail"]
+
     def test_list_task_images(self, client, auth_headers, town_region_id):
         task = _create_task(
             client, auth_headers, town_region_id, task_name="图片列表测试"
@@ -260,13 +393,15 @@ class TestImageAPI:
         )
         upload = client.post(
             f"/api/v1/tasks/{task['id']}/images",
-            files={"files": ("c.jpg", _make_jpeg(size=(2400, 1600)), "image/jpeg")},
+            files={"files": ("c.jpg", _make_jpeg(size=(3000, 1800)), "image/jpeg")},
             headers=auth_headers,
         )
         image_id = upload.json()["images"][0]["id"]
         r1 = client.get(f"/api/v1/images/{image_id}", headers=auth_headers)
         assert r1.status_code == 200
         assert r1.headers["content-type"].startswith("image/")
+        with PILImage.open(io.BytesIO(r1.content)) as preview:
+            assert preview.width == 2560
         r2 = client.get(
             f"/api/v1/images/{image_id}?max_width=0", headers=auth_headers
         )
@@ -276,7 +411,7 @@ class TestImageAPI:
     def test_annotated_default_uses_cached_preview(
         self, client, auth_headers, town_region_id
     ):
-        """默认标注图应缓存 1920 预览图，后续请求直接复用缓存文件。"""
+        """默认标注图应缓存 2560px 预览图，后续请求直接复用缓存文件。"""
         task = _create_task(
             client, auth_headers, town_region_id, task_name="标注缓存测试"
         )
@@ -285,14 +420,14 @@ class TestImageAPI:
             files={
                 "files": (
                     "annotated.jpg",
-                    _make_jpeg(size=(2400, 1600)),
+                    _make_jpeg(size=(3000, 1800)),
                     "image/jpeg",
                 )
             },
             headers=auth_headers,
         )
         image_id = upload.json()["images"][0]["id"]
-        cache_path = f"./thumbnails/annotated_{image_id}_1920.jpg"
+        cache_path = f"./thumbnails/annotated_{image_id}_2560.jpg"
         try:
             os.remove(cache_path)
         except FileNotFoundError:
@@ -360,6 +495,48 @@ class TestNestsAPI:
         )
         assert resp.status_code == 200
         assert resp.json()["task_id"] == task["id"]
+
+    def test_get_task_results_uses_image_risk_stats_without_gps(
+        self, client, auth_headers, town_region_id
+    ):
+        task = _create_task(client, auth_headers, town_region_id)
+        with SyncSessionLocal() as db:
+            image = Image(
+                task_id=task["id"], filename="without-gps.jpg", storage_path="/tmp/test.jpg"
+            )
+            db.add(image)
+            db.flush()
+            db.add(
+                ImageDetection(
+                    image_id=image.id,
+                    task_id=task["id"],
+                    has_nest=True,
+                    nest_count=2,
+                    max_severity="severe",
+                )
+            )
+            db.add(
+                RawNestDetection(
+                    image_id=image.id,
+                    task_id=task["id"],
+                    bbox_x_center=0.5,
+                    bbox_y_center=0.5,
+                    bbox_width=0.1,
+                    bbox_height=0.1,
+                    confidence=0.9,
+                    severity="severe",
+                )
+            )
+            db.commit()
+
+        resp = client.get(
+            f"/api/v1/tasks/{task['id']}/results", headers=auth_headers
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["nest_stats"]["total_unique"] == 0
+        assert body["image_risk_stats"]["severe"] == 1
+        assert body["location_stats"]["unlocated_candidates"] == 1
 
     def test_get_task_statistics_empty(
         self, client, auth_headers, town_region_id
