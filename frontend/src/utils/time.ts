@@ -5,6 +5,9 @@
 
 const HAS_ZONE = /(?:[zZ]|[+-]\d{2}:?\d{2})$/;
 
+// 系统时间固定按北京时间显示，不受访问者电脑时区影响
+export const SERVER_TIME_ZONE = 'Asia/Shanghai';
+
 export const parseServerTime = (value: string) => new Date(HAS_ZONE.test(value) ? value : `${value}Z`);
 
 const DATE_TIME: Intl.DateTimeFormatOptions = {
@@ -15,9 +18,10 @@ const DATE_TIME: Intl.DateTimeFormatOptions = {
 const show = (date: Date, options: Intl.DateTimeFormatOptions = DATE_TIME) =>
   Number.isNaN(date.getTime()) ? '—' : date.toLocaleString('zh-CN', options);
 
-export const formatServerTime = (value?: string | null) => (value ? show(parseServerTime(value)) : '—');
+export const formatServerTime = (value?: string | null) =>
+  value ? show(parseServerTime(value), { ...DATE_TIME, timeZone: SERVER_TIME_ZONE }) : '—';
 
 export const formatServerDate = (value?: string | null) =>
-  value ? show(parseServerTime(value), { year: 'numeric', month: '2-digit', day: '2-digit' }) : '—';
+  value ? show(parseServerTime(value), { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: SERVER_TIME_ZONE }) : '—';
 
 export const formatCaptureTime = (value?: string | null) => (value ? show(new Date(value)) : '—');

@@ -3,7 +3,7 @@ import { Button, Modal, message } from 'antd';
 import Icon from './Icon';
 import { downloadTaskReportDocx } from '../services/api';
 import { SEVERITY_TEXT } from './task/taskUtils';
-import { parseServerTime } from '../utils/time';
+import { formatServerTime } from '../utils/time';
 
 interface Nest {
   id: string;
@@ -74,8 +74,8 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({ data, primary = true,
       doc.text(`操作员: ${data.operator || '-'}`, 20, 70);
       doc.text(`地块面积: ${data.plot_area_mu != null ? `${data.plot_area_mu} 亩` : '-'}`, 20, 80);
       doc.text(`林业局小班号: ${data.forestry_sub_compartment || '-'}`, 20, 90);
-      doc.text(`创建时间: ${parseServerTime(data.created_at).toLocaleString()}`, 20, 100);
-      doc.text(`完成时间: ${data.completed_at ? parseServerTime(data.completed_at).toLocaleString() : '-'}`, 20, 110);
+      doc.text(`创建时间: ${formatServerTime(data.created_at)}`, 20, 100);
+      doc.text(`完成时间: ${data.completed_at ? formatServerTime(data.completed_at) : '-'}`, 20, 110);
 
       // 统计信息
       doc.text('统计信息', 20, 125);
@@ -123,8 +123,8 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({ data, primary = true,
       ['操作员', data.operator || '-'],
       ['地块面积', data.plot_area_mu != null ? `${data.plot_area_mu} 亩` : '-'],
       ['林业局小班号', data.forestry_sub_compartment || '-'],
-      ['创建时间', parseServerTime(data.created_at).toLocaleString()],
-      ['完成时间', data.completed_at ? parseServerTime(data.completed_at).toLocaleString() : '-'],
+      ['创建时间', formatServerTime(data.created_at)],
+      ['完成时间', data.completed_at ? formatServerTime(data.completed_at) : '-'],
       ['图片总数', data.total_images],
       ['已处理', data.processed_images],
       ['疑似虫巢点', data.nests.length],

@@ -7,7 +7,7 @@ import Icon from '../Icon';
 import AuthedImage from '../AuthedImage';
 import { taskApi } from '../../services/api';
 import { fetchAll } from '../../utils/fetchAll';
-import { parseServerTime } from '../../utils/time';
+import { parseServerTime, SERVER_TIME_ZONE } from '../../utils/time';
 
 interface Props {
   images: TaskImage[];
@@ -221,7 +221,7 @@ function formatDate(value?: string | null, utc = false): string {
   if (!value) return '';
   const date = utc ? parseServerTime(value) : new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString('zh-CN', { hour12: false });
+  return date.toLocaleString('zh-CN', { hour12: false, ...(utc ? { timeZone: SERVER_TIME_ZONE } : {}) });
 }
 
 function formatNumber(value?: number | null, digits = 6): string {
