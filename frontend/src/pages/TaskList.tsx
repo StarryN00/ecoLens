@@ -4,7 +4,8 @@ import type { ColumnsType } from 'antd/es/table';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import Icon from '../components/Icon';
 import Notice from '../components/Notice';
-import { formatDateTime, getStatusTag, percentOf } from '../components/task/taskUtils';
+import { getStatusTag, percentOf } from '../components/task/taskUtils';
+import { formatServerTime } from '../utils/time';
 import { regionApi, taskApi } from '../services/api';
 import type { Task } from '../types/task';
 import { fetchAll } from '../utils/fetchAll';
@@ -222,7 +223,7 @@ const TaskList: React.FC = () => {
       title: '创建时间',
       key: 'created',
       width: 160,
-      render: (_, task) => <span className="num">{formatDateTime(task.created_at)}</span>,
+      render: (_, task) => <span className="num">{formatServerTime(task.created_at)}</span>,
     },
   ];
 
@@ -364,7 +365,7 @@ const TaskList: React.FC = () => {
                         <span className="muted">{task.region_path?.split('/').join(' / ') || '未分配区域'}</span>
                         <span className="task-card-foot">
                           <TaskProgress task={task} />
-                          <span className="num muted">{formatDateTime(task.created_at)}</span>
+                          <span className="num muted">{formatServerTime(task.created_at)}</span>
                         </span>
                       </Link>
                     </li>

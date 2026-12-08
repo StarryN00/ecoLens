@@ -25,16 +25,5 @@ export const getSeverityTag = (severity?: string | null) => {
   return <Chip tone={severity as ChipTone}>{SEVERITY_TEXT[severity]}</Chip>;
 };
 
-export const formatDateTime = (value?: string | null) => {
-  if (!value) return '—';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? '—'
-    : date.toLocaleString('zh-CN', {
-        year: 'numeric', month: '2-digit', day: '2-digit',
-        hour: '2-digit', minute: '2-digit', hour12: false,
-      });
-};
-
 export const percentOf = (done: number, total: number) =>
   total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;

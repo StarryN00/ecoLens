@@ -13,6 +13,7 @@ import {
 } from 'antd';
 import Chip from '../../components/Chip';
 import Icon from '../../components/Icon';
+import { formatServerDate } from '../../utils/time';
 import Notice from '../../components/Notice';
 import { adminApi } from '../../services/api';
 import { errorText } from '../../utils/errorText';
@@ -153,7 +154,7 @@ const UserAdmin: React.FC = () => {
       title: '创建时间',
       dataIndex: 'created_at',
       key: 'created_at',
-      render: (v: string | null) => (v ? v.slice(0, 10) : '—'),
+      render: (v: string | null) => formatServerDate(v),
     },
   ];
 

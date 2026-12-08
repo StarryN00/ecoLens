@@ -4,7 +4,8 @@ import type { TaskImage } from '../../types/task';
 import { fetchAuthedImageUrl } from '../../services/api';
 import AuthedImage from '../AuthedImage';
 import Icon from '../Icon';
-import { formatDateTime, getSeverityTag, SEVERITY_TEXT } from './taskUtils';
+import { getSeverityTag, SEVERITY_TEXT } from './taskUtils';
+import { formatCaptureTime } from '../../utils/time';
 import { loadImageBlob, preloadImage } from '../../utils/imageCache';
 
 const PAGE_SIZE = 24;
@@ -241,7 +242,7 @@ const ImageReview: React.FC<{ images: TaskImage[]; extra?: React.ReactNode }> = 
               </div>
               <div>
                 <dt>拍摄时间</dt>
-                <dd className="num">{formatDateTime(current.capture_time)}</dd>
+                <dd className="num">{formatCaptureTime(current.capture_time)}</dd>
               </div>
             </dl>
           </section>

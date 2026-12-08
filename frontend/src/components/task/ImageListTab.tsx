@@ -7,6 +7,7 @@ import Icon from '../Icon';
 import AuthedImage from '../AuthedImage';
 import { taskApi } from '../../services/api';
 import { fetchAll } from '../../utils/fetchAll';
+import { parseServerTime } from '../../utils/time';
 
 interface Props {
   images: TaskImage[];
@@ -188,7 +189,7 @@ function buildImagesCsv(images: TaskImage[]): string {
     index + 1,
     img.filename,
     formatDate(img.capture_time),
-    formatDate(img.created_at),
+    formatDate(img.created_at, true),
     img.has_gps ? formatNumber(img.latitude, 6) : '',
     img.has_gps ? formatNumber(img.longitude, 6) : '',
     formatNumber(img.altitude, 1),
@@ -215,9 +216,10 @@ function formatCsvCell(value: unknown): string {
   return text;
 }
 
-function formatDate(value?: string | null): string {
+// utc=true 用于系统记录的时间，拍摄时间是相机的当地时间
+function formatDate(value?: string | null, utc = false): string {
   if (!value) return '';
-  const date = new Date(value);
+  const date = utc ? parseServerTime(value) : new Date(value);
   if (Number.isNaN(date.getTime())) return value;
   return date.toLocaleString('zh-CN', { hour12: false });
 }
